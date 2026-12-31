@@ -372,11 +372,6 @@ public partial class MainWindow
         }
         VideoSettingsChanged += ShowVideo;
         ShowVideo(); // the fps line, Duration's range and its shots note from the start
-        // the chat's storyboard tool (engine video_gen_extras): offered with MiniMax H3, Split on and Image Gen on
-        var storyboardHint = Text("With MiniMax H3 and Split on, paste a video prompt in a chat and ask for a storyboard. The chat plans its shots "
-            + "and paints a still of each shot that opens on a camera cut. Then render that same prompt at the same length on the Video Generation "
-            + "tab, with a first frame: it uses those shots, and each still as its shot's camera angle.", size: 11);
-        storyboardHint.TextWrapping = TextWrapping.Wrap;
         var videoColumn = new StackPanel
         {
             Children =
@@ -395,8 +390,6 @@ public partial class MainWindow
                 duration, durationText,
                 new TextBlock { Text = "Frame rate", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
                 fps, fpsText,
-                new TextBlock { Text = "Storyboard", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
-                storyboardHint,
             },
         };
         var columnLine = new Border { Width = 1, Margin = new Thickness(12, 0, 12, 0) };

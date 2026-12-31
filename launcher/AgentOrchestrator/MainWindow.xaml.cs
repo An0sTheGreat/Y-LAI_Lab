@@ -580,9 +580,6 @@ public partial class MainWindow : Window
             case "image": // the model's generate_image tool (Image Gen): painted with the Images page's generation
                 Forget(AnswerImageAsync(ev, _process));
                 break;
-            case "storyboard": // the model's storyboard tool: its shots and stills, kept for the Video tab (MainWindow.VideoQueue.cs)
-                AnswerStoryboard(ev, _process);
-                break;
             case "video": // the model's generate_video tool: rendered by the video queue (MainWindow.VideoQueue.cs)
                 Forget(AnswerVideoAsync(ev, _process));
                 break;
@@ -2801,7 +2798,7 @@ public partial class MainWindow : Window
                 // New, New Project, Search, the Model Control group (Model Hub, Model Settings, Remote API), Creator Suite (Images, Text to Speech) and Intelligence Lab (Skills, Learning, Memory & Knowledge, System Monitoring), then the CHAT section (no chats yet: its empty line) over the CODE section,
                 // its ungrouped chats directly under the header (no RECENTS); PROJECTS (none yet: its empty line) last
                 const string projects = ",SECTION:PROJECTS,?";
-                const string top = "+New,+New Project,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Video Generation,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE";
+                const string top = "+New,+New Project,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Storyboard,+Video Generation,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE";
                 await Settle();
                 Snap("21-sidebar");
                 if (Rows() != top + ",B,A" + projects || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))

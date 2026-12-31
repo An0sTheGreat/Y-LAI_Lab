@@ -178,7 +178,7 @@ internal static class VideoGen
     public static JsonArray ShotsJson(IEnumerable<VideoShot> shots) =>
         [.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt, ["cut"] = x.Cut, ["picture"] = x.Picture })];
 
-    // The chat's storyboard tool: its shots and stills in `folder` as a video's sidecar and shots file, so SavedPlan finds them by prompt.
+    // The Storyboard tab's Send: its shots and stills in `folder` as a video's sidecar and shots file, so SavedPlan finds them by prompt.
     public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots)
     {
         Directory.CreateDirectory(folder);

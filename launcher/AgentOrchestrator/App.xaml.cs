@@ -306,6 +306,20 @@ public partial class App : Application
             return;
         }
 
+        // --storyboard-live <folder> <idea> [picture]: a real Storyboard write and paint (a live test of MainWindow.Storyboard.cs; uses
+        // the GPU), the window off-screen. storyboard.png and report.txt go to <folder>; exit 0 when every still was painted.
+        if (Array.FindIndex(e.Args, a => a.Equals("--storyboard-live", StringComparison.OrdinalIgnoreCase)) is var board and >= 0 && board + 2 < e.Args.Length)
+        {
+            AgentOrchestrator.MainWindow.NoMediaSweep = true;
+            var window = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
+                WindowState = WindowState.Normal };
+            window.Show();
+            KeepBehind();
+            _ = window.Dispatcher.InvokeAsync(async () =>
+                Shutdown(await window.StoryboardLiveAsync(e.Args[board + 1], e.Args[board + 2], board + 3 < e.Args.Length ? e.Args[board + 3] : "") ? 0 : 1));
+            return;
+        }
+
         // The normal start only (never a test mode above: their %APPDATA% may be a sandbox's copy): the data folder moves to its new name once
         AppRename.Migrate(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"));
         base.OnStartup(e);

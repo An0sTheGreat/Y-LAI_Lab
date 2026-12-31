@@ -1895,9 +1895,6 @@ public partial class MainWindow
                 SetChatStatus("Making a picture…");
                 Forget(AnswerImageAsync(ev, _chatProcess));
                 break;
-            case "storyboard": // the model's storyboard tool: its shots and stills, kept for the Video tab (MainWindow.VideoQueue.cs)
-                AnswerStoryboard(ev, _chatProcess);
-                break;
             case "video": // the model's generate_video tool: rendered by the video queue (MainWindow.VideoQueue.cs)
                 SetChatStatus("Making a video…");
                 Forget(AnswerVideoAsync(ev, _chatProcess));

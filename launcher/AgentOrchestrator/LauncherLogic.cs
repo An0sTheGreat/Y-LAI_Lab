@@ -433,12 +433,12 @@ internal static class LauncherLogic
         }, RequestJson);
 
     // engine --split-video <request>: prints {"shots": [...]} (MainWindow.VideoShots.cs plans the tab's and the web app's videos with it).
-    public static ProcessStartInfo BuildSplitStartInfo(string python, string workflowRoot, string folder, string requestFile)
+    public static ProcessStartInfo BuildSplitStartInfo(string python, string workflowRoot, string folder, string requestFile, string flag = "--split-video")
     {
         var info = NewStartInfo(python, workflowRoot);
         info.ArgumentList.Add("--project");
         info.ArgumentList.Add(folder);
-        info.ArgumentList.Add("--split-video");
+        info.ArgumentList.Add(flag);
         info.ArgumentList.Add(requestFile);
         return info;
     }

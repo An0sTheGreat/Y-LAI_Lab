@@ -50,9 +50,9 @@ public partial class MainWindow
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = sent }, forChat);
         }
         if (split && h3 && H3ReferenceReady(job.FirstFrame is { Length: > 0 } ff ? ff : null)
-            && VideoGen.SavedPlan(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds, VideoGen.H3ShotMin) is { } board) // the chat's storyboard of this prompt, even when planning again
+            && VideoGen.SavedPlan(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds, VideoGen.H3ShotMin) is { } board) // the Storyboard tab's plan for this prompt, even when planning again
         {
-            Log($"Shots: {board.Count} shots and {board.Count(x => x.Picture is not null)} stills from the chat's storyboard of this prompt");
+            Log($"Shots: {board.Count} shots and {board.Count(x => x.Picture is not null)} stills from the Storyboard of this prompt");
             return await EnqueueVideo(job with { Shots = board }, forChat);
         }
         if (split && !replan && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
@@ -129,23 +129,35 @@ public partial class MainWindow
     {
         if (_videoSplitForSmoke is { } fake)
             return await fake(prompt, seconds, fps);
+        var root = await RunEngineJsonAsync(new JsonObject { ["worker"] = ShotPlannerRole(), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps,
+            ["shotMin"] = _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin, ["h3"] = h3, ["split"] = split }, // H3: 5 s or more
+            "--split-video", Log, ct); // the engine's "Shots: …" lines
+        return ReadShots(root, h3.Length > 0 ? 1 : 2) ?? [];
+    }
+
+    // One engine request (flag: --split-video, --storyboard) in the folder chat turns use: its other lines go to `line` as they
+    // come, its last one is the answer. Throws ComfyException with the engine's "error".
+    private async Task<JsonElement> RunEngineJsonAsync(JsonObject request, string flag, Action<string> line, CancellationToken ct)
+    {
         if (_workflowRoot is null || !RuntimeReady())
             throw new ComfyException("the engine isn't ready");
         var file = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-split-{Guid.NewGuid():N}.json");
         var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
         try
         {
-            File.WriteAllText(file, new JsonObject { ["worker"] = ShotPlannerRole(), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps,
-                ["shotMin"] = _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin, ["h3"] = h3, ["split"] = split }.ToJsonString()); // H3: 5 s or more
-            var info = LauncherLogic.BuildSplitStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, file);
+            File.WriteAllText(file, request.ToJsonString());
+            var info = LauncherLogic.BuildSplitStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, file, flag);
             ApplyRuntime(info);
             using var p = Process.Start(info) ?? throw new ComfyException("the engine didn't start");
             var errors = p.StandardError.ReadToEndAsync(CancellationToken.None);
-            var lines = new List<string>();
+            var last = "";
             try
             {
-                while (await p.StandardOutput.ReadLineAsync(ct) is { } line)
-                    lines.Add(line);
+                while (await p.StandardOutput.ReadLineAsync(ct) is { } said)
+                    if (said.StartsWith('{'))
+                        last = said;
+                    else
+                        line(said);
                 await p.WaitForExitAsync(ct);
             }
             catch (OperationCanceledException)
@@ -154,13 +166,12 @@ public partial class MainWindow
                 catch (InvalidOperationException) { } // already exited
                 throw;
             }
-            foreach (var line in lines.Where(l => !l.StartsWith('{')))
-                Log(line); // the engine's "Shots: …" lines
-            var last = lines.LastOrDefault(l => l.StartsWith('{')) ?? throw new ComfyException((await errors).Trim() is { Length: > 0 } e ? e.Split('\n')[^1] : $"the engine exited {p.ExitCode}");
+            if (last.Length == 0)
+                throw new ComfyException((await errors).Trim() is { Length: > 0 } e ? e.Split('\n')[^1] : $"the engine exited {p.ExitCode}");
             using var doc = JsonDocument.Parse(last);
             if (doc.RootElement.TryGetProperty("error", out var failed) && failed.GetString() is { Length: > 0 } why)
-                throw new ComfyException(why); // the planner's plans couldn't be used (orchestrator.ShotPlanError)
-            return ReadShots(doc.RootElement, h3.Length > 0 ? 1 : 2) ?? [];
+                throw new ComfyException(why); // for --split-video: the planner's plans couldn't be used (orchestrator.ShotPlanError)
+            return doc.RootElement.Clone();
         }
         finally
         {

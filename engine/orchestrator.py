@@ -4788,13 +4788,6 @@ H3_CUT_NOTE = ("\nA later shot may be a cut instead: give it \"cut\": true when 
                "\"cut to\", a close-up or a side view after a wide shot). A cut shot is drawn fresh from the cast's looks and the last shot's end "
                "frame as a reference, so its \"action\" begins with \"The camera cuts to\" and its new framing, and goes on from where the "
                "action stands at the cut, not from the last shot's framing. Every other shot has \"cut\": false and carries on as above.")
-# a storyboard: the planner writes each still's own prompt. One stitched from the plan (framing, whole-body looks, the long setting)
-# painted the character twice on a close-up
-H3_STILL_NOTE = ("\nAlso give every cut shot a \"still\": the prompt for an image model to paint that shot's first frame. The image model reads "
-                 "nothing else, so write one single frozen picture in under 60 words: the art style in a few words, the framing (such as "
-                 "\"extreme close-up filling the frame\"), then only what is inside that frame, the light, and the background in a few words. "
-                 "Describe each person by the looks visible in this framing, never by a name or a cast name; on a close-up of a face, hand "
-                 "or foot, say nothing about the rest of the body. No motion over time, camera moves, cuts, sounds or other shots.")
 H3_CUT_BOARD = ("The camera cuts to a new framing: the shot opens on the framing and composition of <Picture 2>, and <Picture 1> shows how "
                 "<Subject 1> looks.")
 H3_CARRY_ON = ("The shot continues seamlessly from where the previous shot ended: only how <Subject 1> looks comes from <Picture 1>, "
@@ -4806,7 +4799,7 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = Fa
     "reference" (a split video on the reference build: <Picture 1> the first frame and <Subject 1>'s look, the first shot starting on
     it, a later one carrying on), else the first-frame build's three fields, "first frame" or a later shot starting on <Picture 1>
     (the last shot's end frame), "text" a first shot from text alone. The non_diegetic_music field only when the plan names music.
-    A cut shot carries "picture", a prompt for a still of its opening framing; with board (a storyboard) <Picture 2> is that still."""
+    With board (a storyboard) a cut shot's <Picture 2> is its own still."""
     plan = plan_json(text)
     items = [i for i in plan.get("shots") or [] if isinstance(i, dict) and str(i.get("action") or "").strip()]
     if len(items) != len(shots):
@@ -4843,11 +4836,7 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = Fa
             start = mode == "first frame" or k > 0
             body = " ".join(p for p in [look] + [H3_FROM_PICTURE] * start + [cast[n] for n in seen(i)] + [action] if p)
             prompt = H3_FIRST_FRAME * start + f"integrated_multimodal_description: [Shot 1] {body}" + tail
-        framing = re.split(r"(?<=[.!?])\s+", action, maxsplit=1)[0]
-        # the still describes who its framing names (all in view when it names none, "both men"): a boot close-up given both looks paints both men
-        named = [n for n in seen(i) if re.search(rf"\b{re.escape(n)}\b", framing, re.I) or (n == main.lower() and re.search(longer, framing, re.I))]
-        still = str(i.get("still") or "").strip() or " ".join(p for p in [framing, *(cast[n] for n in named or seen(i)), look] if p)
-        out.append({**shot, "prompt": prompt} | ({"cut": True, "picture": still} if cut else {}))
+        out.append({**shot, "prompt": prompt} | ({"cut": True} if cut else {}))
     return out
 
 
@@ -4998,7 +4987,7 @@ class ShotPlanError(WorkflowError):
 
 
 def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN,
-                       h3: str = "", split: bool = True, board: bool = False) -> list[dict[str, Any]]:
+                       h3: str = "", split: bool = True, kept: list[str] | None = None) -> list[dict[str, Any]]:
     """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
     seconds, and when the model fails (the reason is printed). h3 (h3_shots' mode): the shots in MiniMax H3's own format, and with
     split off (or a plan of one shot) the prompt rewritten into it as one shot."""
@@ -5009,7 +4998,6 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         return one
     system = SPLIT_PROMPT if shot_min == SHOT_MIN else SPLIT_PROMPT.replace("3 to 6 whole seconds each (4 to 6 preferred)", f"{shot_min} to {SHOT_MAX} whole seconds each")
     system = LTX_PROMPT if h3 == "ltx" else system + H3_CLIP_NOTE * single + H3_CUT_NOTE * (h3 == "reference" and not single)
-    system += H3_STILL_NOTE * (board and h3 == "reference" and not single)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
     events, EVENTS = EVENTS, False
     try:
@@ -5049,11 +5037,105 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         return one
     finally:
         EVENTS = events
+    if kept is not None:
+        kept.append(text)  # the plan itself (storyboard_write)
     if h3 and shots is not one:
-        return h3_shots(text, shots, "first frame" if single and h3 == "reference" else h3, board)
+        return h3_shots(text, shots, "first frame" if single and h3 == "reference" else h3)
     if len(shots) == 1:
         print("Shots: one shot (the plan kept the prompt whole or was unusable)")
     return shots
+
+
+STORYBOARD_LOOK = ("Write one image-generation prompt for the picture a video starts from, from the user's idea: the art style, every "
+                   "character's looks (age, face, hair, build, clothes, weapons), the setting and the light. A still picture: no motion, "
+                   "sounds or story. Reply with the prompt only.")
+STORYBOARD_SCRIPT = ("Write the video prompt for the user's idea as {count} shots of about {each} seconds. Each shot is one line, \"Shot N, "
+                     "<camera setup>: <what happens>\". Every shot after the first cuts to a clearly different camera setup (side view, low "
+                     "close shot, close-up, wide shot, from above) that suits its action. Keep the user's beats, camera wishes and spoken "
+                     "lines word for word; call the characters what the look calls them. Reply with the shots only.")
+STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video. Keep the art style, lighting, setting and "
+                    "the looks of every person in frame word for word. Change the framing and poses to match the shot, and leave out whoever "
+                    "and whatever is outside the frame: a close-up of a face, hand or foot has nothing else in it. One frozen picture, no "
+                    "motion, sounds or camera moves. Reply with JSON only: {\"camera\": \"the framing in 2 to 5 words\", \"prompt\": "
+                    "\"the whole image prompt\"}")
+STORYBOARD_CHANGE = (" The user asks for a change to this shot: apply it, and also give \"action\": the shot's action rewritten to match, "
+                     "otherwise in the same words.")
+LORA_TAG = re.compile(r"\s*<lora:[^<>]*>", re.I)
+
+
+def storyboard_model(config: dict[str, Any], role: str) -> Callable[[str, str], str]:
+    """ask(system, user) -> the role's model's answer."""
+    client, sampling = role_settings(config, role)
+    model = client.ensure_model(role, False)
+    sampling = {**sampling, "max_tokens": 4000, "temperature": 0.4, "enable_thinking": False}
+    return lambda system, user: answer_text(client.complete(
+        model, [{"role": "system", "content": system}, {"role": "user", "content": user}], sampling)).strip()
+
+
+def storyboard_still(ask: Callable[[str, str], str], look: str, action: str, change: str = "") -> dict[str, str]:
+    """look rewritten for one shot: {"camera", "picture", "action"}. The look's <lora:> tags are kept as they are."""
+    user = f"IMAGE PROMPT:\n{LORA_TAG.sub('', look)}\n\nSHOT:\n{action}" + f"\n\nCHANGE: {change}" * bool(change)
+    text = ask(STORYBOARD_STILL + STORYBOARD_CHANGE * bool(change), user)
+    reply = plan_json(text)
+    picture = str(reply.get("prompt") or "").strip() or ("" if reply else text)
+    if not picture:
+        raise WorkflowError("the writer gave no image prompt")
+    return {"camera": str(reply.get("camera") or "").strip(), "action": str(reply.get("action") or "").strip() or action,
+            "picture": LORA_TAG.sub("", picture) + "".join(LORA_TAG.findall(look))}
+
+
+def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
+    """The Storyboard tab's plan. From the user's idea: the look (request "look", else written), a video prompt with a camera cut per
+    shot, its H3 shots (split_video_prompt) and each shot's still prompt, the look revised for that shot. With "has_picture" the first
+    shot starts on the user's picture and gets no still."""
+    idea, seconds, fps = str(request.get("idea") or "").strip(), int(request.get("seconds") or 20), int(request.get("fps") or 24)
+    if not idea:
+        raise WorkflowError("say what the video should show")
+    ask = storyboard_model(config, role)
+    look = str(request.get("look") or "").strip()
+    if not look:
+        print("Storyboard: writing the look", flush=True)
+        look = ask(STORYBOARD_LOOK, idea)
+    print("Storyboard: writing the shots", flush=True)
+    video = ask(STORYBOARD_SCRIPT.format(count=max(2, seconds // 5), each=5), f"LOOK:\n{LORA_TAG.sub('', look)}\n\nIDEA:\n{idea}")
+    kept: list[str] = []
+    shots = split_video_prompt(config, role, video, seconds, fps, 5, h3="reference", kept=kept)
+    if len(shots) < 2:
+        raise WorkflowError("the writer kept the idea as one shot; try a longer length or describe more beats")
+    plan = plan_json(kept[-1]) if kept else {}
+    items = [i for i in plan.get("shots") or [] if isinstance(i, dict) and str(i.get("action") or "").strip()]
+    if len(items) == len(shots):  # a still each, so every later shot is a cut
+        for item in items[1:]:
+            item["cut"] = True
+        plan["shots"] = items
+        shots = h3_shots(json.dumps(plan), [{"seconds": s["seconds"]} for s in shots], "reference", board=True)
+    else:
+        plan = {}
+    out = []
+    for k, shot in enumerate(shots):
+        action = str(items[k]["action"]) if plan else shot["prompt"]
+        still = {"camera": "", "picture": ""}
+        if k or not request.get("has_picture"):
+            print(f"Storyboard: writing shot {k + 1} of {len(shots)}'s picture prompt", flush=True)
+            still = storyboard_still(ask, look, action)
+        out.append({**shot, "cut": k > 0, "camera": still["camera"], "action": action, "picture": still["picture"],
+                    "summary": str(items[k].get("summary") or "") if plan else ""})
+    return {"look": look, "video_prompt": video, "plan": plan, "shots": out}
+
+
+def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
+    """One shot changed as the user asks (request "change"): its new still prompt, camera and action, and its video prompt rebuilt
+    from the plan when there is one."""
+    change = request["revise"]
+    k, plan = int(change.get("index") or 0), change.get("plan") or {}
+    still = storyboard_still(storyboard_model(config, role), str(change.get("look") or ""), str(change.get("action") or ""),
+                             str(change.get("change") or ""))
+    items = plan.get("shots") or []
+    if 0 <= k < len(items):
+        items[k]["action"] = still["action"]
+        shots = h3_shots(json.dumps(plan), [{"seconds": 5} for _ in items], "reference", board=True)
+        still |= {"prompt": shots[k]["prompt"], "plan": plan}
+    return still
 
 
 SUGGEST_PROMPT = ("Write the message the user is most likely to send next: a few words to one sentence, in the user's own voice "
@@ -5520,7 +5602,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + ("" if dropped else image_note))
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f, **kw: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {}), **kw))
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {})))
     extras = ([*extras[0], *video_tools], {**extras[1], **video_handlers}, extras[2] + ("" if "generate_video" in purpose_drops(purpose, "chat") else video_note))
     query = message_text(messages[-1]["content"])
     remembered: list[str] = []  # what the remember tool saved this turn
@@ -6786,43 +6868,7 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[
             "for a video or clip. Write the prompt yourself: the subject, the action over time, the setting, the camera and the light. "
             "To animate a picture, set image to its full path. Set duration in seconds (1 to " + str(top) + f", default {default}) only when the user asks for a length. "
             "The video is saved at the path its result gives.")
-    if not (split and "h3" in str(model).lower() and isinstance(request.get("image_gen"), dict)):
-        return [tool], {"generate_video": generate_video}, note
-    board_tool = function_tool("storyboard", "Plan a video prompt's shots exactly as the Video tab will, and paint a still of each shot that "
-                               "opens on a camera cut (its framing; the video takes the characters' look from its first frame); the Video tab then renders "
-                               "that prompt with these shots and stills.",
-                               {"prompt": {"type": "string", "description": "The video prompt, word for word as the user gave it."},
-                                "duration": {"type": "integer", "description": f"Seconds, 1 to {top} (default {default}): the length the video will have."}},
-                               ["prompt"])
-
-    def storyboard(prompt: str, duration: Any = None) -> str:
-        if not str(prompt or "").strip():
-            raise WorkflowError("prompt is empty: give the video prompt")
-        seconds = min(max(int(default if duration is None else duration), 1), top)
-        shots = splitter(str(prompt), seconds, int(gen.get("fps") or 24), h3="reference", board=True)
-        if len(shots) < 2:
-            return "The planner kept this prompt as one shot, so it has no camera cuts to make stills for."
-        lines, cuts = [], [k for k, s in enumerate(shots) if s.get("cut")]
-        for k in cuts:
-            shot = shots[k]
-            if (request.get("image_gen") or {}).get("unload_chat") is True:
-                unload_models()
-            # from text, not the first frame: painted on it every still kept its layout. The last one lets the launcher bring the chat model back
-            answer = launcher_call("image", prompt=str(shot.get("picture") or ""), negative="", seed=None, aspect="16:9",  # the video's shape
-                                   more=k != cuts[-1] or MORE_PICTURES[0])
-            if answer is None:
-                return "ERROR: storyboards are only there when the app runs this turn"
-            result = str(answer.get("result") or "")
-            saved = re.search(r" Saved: (.+?)\. Prompt: ", result)
-            shot.pop("picture", None)
-            if saved:
-                shot["picture"] = saved.group(1)
-            lines.append(f"Shot {k + 1} ({shot['seconds']} s, a cut): " + (saved.group(1) if saved else f"no still: {result}"))
-        launcher_call("storyboard", prompt=str(prompt), seconds=seconds, shots=shots)
-        return (f"Storyboard saved: {len(shots)} shots ({', '.join(str(s['seconds']) for s in shots)} s). The Video tab uses these shots and stills when it "
-                "renders this prompt at this length (stills only for the shots that open on a cut; the others carry on from the shot before).\n" + "\n".join(lines))
-
-    return [tool, board_tool], {"generate_video": generate_video, "storyboard": storyboard}, note
+    return [tool], {"generate_video": generate_video}, note
 
 
 COMPUTER_ACTIONS =("apps", "open", "screenshot", "zoom", *BROWSER_INPUT)
@@ -7476,7 +7522,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     dropped = purpose and "generate_image" in purpose_drops(purpose, "code")  # no note for a tool the purpose drops (its grant tells it)
     tools, note = tools + image_tools, note + ("" if dropped else image_note)
     handlers.update(image_handlers)
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f, **kw: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {}), **kw))  # the lead's only
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {})))  # the lead's only
     tools, note = tools + video_tools, note + ("" if purpose and "generate_video" in purpose_drops(purpose, "code") else video_note)
     handlers.update(video_handlers)
     if asked_to_start(request):
@@ -8412,6 +8458,8 @@ def _run() -> int:
                         "(base_url, model, key_env, defaults) as the last line")
     parser.add_argument("--split-video", type=Path, help="Plan a video's shots: a JSON request (worker, prompt, seconds, fps); "
                         "prints {\"shots\": [...]} as the last line and leaves the model loaded")
+    parser.add_argument("--storyboard", type=Path, help="The Storyboard tab: a JSON request (worker, idea, look, seconds, fps, "
+                        "has_picture, or revise); prints the plan as the last line and leaves the model loaded")
     parser.add_argument("--only-loaded", action="store_true", help="With --api-target: fail with 'busy:' instead of loading a local model")
     args = parser.parse_args()
     if args.unload_local:
@@ -8432,6 +8480,16 @@ def _run() -> int:
             print(json.dumps({"error": str(failed)}))  # the launcher fails the video with it
             return 0
         print(json.dumps({"shots": shots}))
+        return 0
+    if args.storyboard:
+        CHAT_MODE, EVENTS = True, False  # the model stays loaded: the launcher moves it off the GPU to paint
+        ask = json.loads(load_text(args.storyboard))
+        try:
+            made = (storyboard_revise if ask.get("revise") else storyboard_write)(
+                json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"), ask)
+        except (WorkflowError, OSError, ValueError) as failed:
+            made = {"error": str(failed)}
+        print(json.dumps(made))
         return 0
     if args.api_target:
         CHAT_MODE = True  # the model stays loaded

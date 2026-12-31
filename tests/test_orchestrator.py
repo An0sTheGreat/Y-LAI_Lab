@@ -3106,40 +3106,33 @@ class ChatTests(unittest.TestCase):
         self.assertIn("generate_video", handlers)
         self.assertIn("LTX 2.5", note)
 
-    def test_storyboard_tool_only_with_h3_split_and_image_gen(self):
-        h3 = {**self.VIDEO_GEN, "model": "MiniMax H3", "split": True}
-        split = lambda p, s, f, **kw: []
-        names = lambda r: [x["function"]["name"] for x in orchestrator.video_gen_extras(r, split)[0]]
-        self.assertEqual(names({"video_gen": h3, "image_gen": {}}), ["generate_video", "storyboard"])
-        for off in ({"video_gen": h3}, {"video_gen": {**h3, "split": False}, "image_gen": {}}, {"video_gen": {**h3, "model": "LTX 2.5"}, "image_gen": {}}):
-            self.assertEqual(names(off), ["generate_video"])
-
-    def test_storyboard_paints_the_cut_shots_and_saves_the_plan(self):
-        asked, events = [], []
-        shots = [{"seconds": 5, "prompt": "p1"}, {"seconds": 5, "prompt": "p2", "cut": True, "picture": "boot close-up"},
-                 {"seconds": 5, "prompt": "p3"}, {"seconds": 5, "prompt": "p4", "cut": True, "picture": "face close-up"}]
-        def split(p, s, f, **kw):
-            asked.append((p, s, kw))
-            return [dict(x) for x in shots]
-        def call(event, **d):
-            events.append((event, d))
-            n = sum(e == "image" for e, _ in events)
-            return {"result": f"Image generated and shown to the user. Model: Krea. Size: 1280x720. Saved: C:\\pics\\b{n}.png. Prompt: x", "image": ""} if event == "image" else {"result": "saved"}
-        h3 = {**self.VIDEO_GEN, "model": "MiniMax H3", "split": True}
-        board = orchestrator.video_gen_extras({"video_gen": h3, "image_gen": {}}, split)[1]["storyboard"]
-        with patch.object(orchestrator, "launcher_call", call), patch.object(orchestrator, "unload_models", lambda: None):
-            reply = board("the duel", duration=20)
-        self.assertEqual(asked, [("the duel", 20, {"h3": "reference", "board": True})])
-        images = [d for e, d in events if e == "image"]
-        self.assertEqual([d["prompt"] for d in images], ["boot close-up", "face close-up"])
-        self.assertFalse(any("init_image" in d for d in images))  # painted on the first frame, all three stills kept its layout
-        self.assertEqual([d["more"] for d in images], [True, False])  # after the last, the launcher brings the chat model back
-        self.assertEqual([d["aspect"] for d in images], ["16:9", "16:9"])
-        (event, saved), = [(e, d) for e, d in events if e == "storyboard"]
-        self.assertEqual((saved["prompt"], saved["seconds"]), ("the duel", 20))
-        self.assertEqual([s.get("picture") for s in saved["shots"]], [None, "C:\\pics\\b1.png", None, "C:\\pics\\b2.png"])
-        self.assertIn("4 shots", reply)
-        self.assertIn("C:\\pics\\b2.png", reply)
+    def test_storyboard_writes_a_look_shots_and_a_still_prompt_per_shot(self):
+        plan = json.loads(self.H3_PLAN)
+        asked = []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling):
+                system, user = messages[0]["content"], messages[-1]["content"]
+                asked.append((system, user))
+                if system.startswith("Write one image-generation prompt"):
+                    return {"content": "anime warrior, red cloak <lora:style:1.0>"}
+                if system.startswith("Write the video prompt"):
+                    return {"content": "Shot 1, wide: he stands."}
+                if system.startswith("You rewrite an image prompt"):
+                    return {"content": json.dumps({"camera": "side view", "prompt": "side view of the warrior", "action": "He kneels."})}
+                return {"content": json.dumps(plan)}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "shot_problem", lambda *a: ""):
+            made = orchestrator.storyboard_write({}, "planner", {"idea": "a duel", "seconds": 10})
+            stills = [u for s, u in asked if s.startswith("You rewrite")]
+            own = orchestrator.storyboard_write({}, "planner", {"idea": "a duel", "seconds": 10, "has_picture": True, "look": "mine"})
+            changed = orchestrator.storyboard_revise({}, "planner", {"revise": {"index": 1, "look": made["look"], "plan": made["plan"],
+                                                                                "action": made["shots"][1]["action"], "change": "he kneels"}})
+        self.assertEqual([s["picture"] for s in made["shots"]], ["side view of the warrior <lora:style:1.0>"] * 2)
+        self.assertEqual([s["cut"] for s in made["shots"]], [False, True])
+        self.assertIn("<Picture 2> is how this shot opens", made["shots"][1]["prompt"])
+        self.assertNotIn("<lora", stills[0])  # the tag goes to the image model only, never through the writer
+        self.assertEqual((own["look"], [s["picture"] for s in own["shots"]]), ("mine", ["", "side view of the warrior"]))
+        self.assertIn("He kneels.", changed["prompt"])
 
     def test_generate_video_rejects_bad_image(self):
         make = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})[1]["generate_video"]
@@ -3397,22 +3390,6 @@ class ChatTests(unittest.TestCase):
         with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
             orchestrator.split_video_prompt({}, "planner", "orig", 20, 24, 5, h3="reference")
         self.assertIn('"cut": true', asked[0])
-
-    def test_h3_storyboard_cut_shot_opens_on_its_picture(self):
-        # a storyboard (the chat's storyboard tool): each cut shot gets a picture of its opening framing, which <Picture 2> then is
-        plan = json.loads(self.H3_PLAN)
-        plan["shots"][1] |= {"cut": True, "in_view": ["the warrior", "the sphere"], "action": "The camera cuts to a low close shot on the warrior's boot. It digs in."}
-        cut = self._plan(json.dumps(plan), 10, 24, 5, h3="reference", board=True)[1]
-        self.assertNotIn("lightning", cut["picture"])  # seen later in the shot, not in the opening framing: the still would paint it
-        self.assertIn("lightning", cut["prompt"])
-        self.assertIn("<Picture 2> is how this shot opens", cut["prompt"])
-        self.assertNotIn("never its framing", cut["prompt"])
-        self.assertTrue(cut["picture"].startswith("The camera cuts to a low close shot on the warrior's boot."))
-        self.assertIn("a rugged warrior in a tattered red cloak", cut["picture"])
-        self.assertIn("rainy stone ruins", cut["picture"])
-        self.assertNotIn("It digs in", cut["picture"])  # the framing only, not the motion
-        plan["shots"][1]["still"] = "Close-up of one boot on cracked stone."  # the planner's own still prompt is used as written
-        self.assertEqual(self._plan(json.dumps(plan), 10, 24, 5, h3="reference", board=True)[1]["picture"], "Close-up of one boot on cracked stone.")
 
     def test_h3_one_shot_uses_the_first_frame_format(self):
         # a single shot is planned too: the first-frame build's instruction line and three fields

@@ -456,24 +456,6 @@ public partial class MainWindow
     // reopened chat plays it again: Markdown's video line). Meanwhile its card (ShowPendingVideo) shows the step and percent, which
     // the player replaces; a failure removes it. Every outcome answers ("ERROR: …"), as the engine waits without a timeout; nothing
     // may escape this async void-like handler.
-    // The storyboard tool's plan (engine video_gen_extras): saved where the Video tab looks first for this prompt (VideoGen.SaveStoryboard).
-    private void AnswerStoryboard(JsonElement ev, Process? asker)
-    {
-        string result;
-        try
-        {
-            var shots = ev.GetProperty("shots").EnumerateArray().Select(x => new VideoShot(x.GetProperty("seconds").GetInt32(), Str(x, "prompt"),
-                x.TryGetProperty("cut", out var c) && c.ValueKind == JsonValueKind.True, Str(x, "picture") is { Length: > 0 } p ? p : null)).ToList();
-            result = "Saved: " + VideoGen.SaveStoryboard(VideoGen.StoryboardsFolder, Str(ev, "prompt"), ev.GetProperty("seconds").GetInt32(), shots);
-            Log($"Storyboard: {shots.Count} shots and {shots.Count(x => x.Picture is not null)} stills kept for the Video tab");
-        }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException or FormatException)
-        {
-            result = "ERROR: the storyboard couldn't be saved: " + x.Message;
-        }
-        ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result }));
-    }
-
     private async Task AnswerVideoAsync(JsonElement ev, Process? asker)
     {
         string result, video = "";

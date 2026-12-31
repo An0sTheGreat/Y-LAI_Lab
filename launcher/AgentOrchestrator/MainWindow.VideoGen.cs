@@ -164,6 +164,7 @@ public partial class MainWindow
         CloseTts();
         CloseSystemMonitor();
         CloseProfile();
+        Reveal(StoryboardView, false);
         if (VideosView.Children.Count == 0)
             BuildVideosPage();
         _ = RefreshPrimaryVideoAsync(); // redraws the setup once the primary PC answers
@@ -178,6 +179,7 @@ public partial class MainWindow
     {
         _vidPlayer?.Pause();
         Reveal(VideosView, false);
+        Reveal(StoryboardView, false); // every other page's opener closes Videos, so the Storyboard goes with it
     }
 
     private void BuildVideosPage()
