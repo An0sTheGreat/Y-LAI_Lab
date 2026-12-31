@@ -1,9 +1,9 @@
 """Upscales a finished video to 1080p with Real-ESRGAN's anime video model (the launcher's "Upscale to 1080p", MainWindow.VideoShots.cs).
 
-Usage: <python with PyAV> video_upscale.py <realesrgan-ncnn-vulkan.exe> <in.mp4> <out.mp4> [<height>]
+Usage: <python with PyAV> video_upscale.py <realesrgan-ncnn-vulkan.exe> <in.mp4> <out.mp4> [<height>]  (1080, 1440 for 2K, 2160 for 4K)
 
-The frames go to PNGs in a temporary folder, realesrgan-ncnn-vulkan (Vulkan, small tiles so it fits beside a loaded model) doubles
-them with realesr-animevideov3, and they are encoded again at <height> (default 1080) on the shorter side, the sound kept. Run with
+The frames go to PNGs in a temporary folder, realesrgan-ncnn-vulkan (Vulkan, small tiles so it fits beside a loaded model) enlarges
+them 2, 3 or 4 times (model_scale) with realesr-animevideov3, and they are encoded again at <height> (default 1080) on the shorter side, the sound kept. Run with
 the video engine's Python: ComfyUI ships PyAV and Pillow.
 """
 from __future__ import annotations
@@ -20,6 +20,11 @@ import numpy as np
 from video_join import _sound
 
 MODEL = "realesr-animevideov3"
+
+
+def model_scale(source_short: int, short: int) -> int:
+    """The smallest of realesr-animevideov3's x2, x3 and x4 that takes the shorter side to `short` (x4 when none does)."""
+    return next((s for s in (2, 3) if source_short * s >= short), 4)
 
 
 def target_size(width: int, height: int, short: int) -> tuple[int, int]:
@@ -41,9 +46,10 @@ def upscale(exe: str, src: str, out: str, short: int = 1080, run=subprocess.run)
                 frame.to_image().save(frames_in / f"{count:06d}.png")
                 count += 1
             rate = f.streams.audio[0].rate if f.streams.audio else None
+            scale = model_scale(min(stream.width, stream.height), short)
         if not count:
             raise ValueError("the video has no frames")
-        done = run([exe, "-i", str(frames_in), "-o", str(frames_out), "-n", MODEL, "-s", "2", "-f", "png", "-t", "256"],
+        done = run([exe, "-i", str(frames_in), "-o", str(frames_out), "-n", MODEL, "-s", str(scale), "-f", "png", "-t", "256"],
                    capture_output=True, text=True)
         if done.returncode != 0:
             raise RuntimeError("Real-ESRGAN failed: " + (done.stderr or done.stdout or "").strip()[-300:])

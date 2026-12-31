@@ -34,7 +34,7 @@ public partial class MainWindow
     private FrameworkElement _vidTokenRow = null!;
     private PasswordBox _vidToken = null!;
     private TextBox _vidPrompt = null!, _vidNegative = null!, _vidSeconds = null!, _vidFps = null!, _vidSeed = null!, _vidArgs = null!;
-    private ComboBox _vidAspect = null!, _vidModel = null!, _vidEncoder = null!, _vidPlanner = null!;
+    private ComboBox _vidAspect = null!, _vidModel = null!, _vidEncoder = null!, _vidPlanner = null!, _vidUpscaleSize = null!;
 
     // The Text encoder picker: its labels for the model (its own marked recommended), the setting's choice selected.
     private void ShowVideoEncoder()
@@ -678,7 +678,20 @@ public partial class MainWindow
         _vidReplan = new CheckBox { Tag = "VideosReplanShots", IsChecked = vs.ReplanShots,
             ToolTip = "Off: a split video with the same prompt and duration as an earlier one reuses its shots, so a regenerate changes only the seed. On: the shots are planned again." };
         _vidReplan.Click += (_, _) => { vs.ReplanShots = _vidReplan.IsChecked == true; VideoSettingsEdited(); };
-        var upscaleRow = new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidUpscale, "Upscale to 1080p", "Real-ESRGAN's anime model sharpens each finished video to 1080p.", 0) };
+        _vidUpscaleSize = new ComboBox { Tag = "VideosUpscaleSize", HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = VideoGen.UpscaleSizes.Select(s => s.Name).ToList(),
+            SelectedIndex = Array.FindIndex(VideoGen.UpscaleSizes, s => s.Height == VideoGen.UpscaleSize(vs.UpscaleHeight)),
+            ToolTip = "The upscale's size. 4K takes about four times as long as 1080p and its frames need several GB of free disk while it runs." };
+        System.Windows.Automation.AutomationProperties.SetName(_vidUpscaleSize, "Upscale size");
+        _vidUpscaleSize.SelectionChanged += (_, _) =>
+        {
+            if (_vidUpscaleSize.SelectedIndex < 0 || VideoGen.UpscaleSizes[_vidUpscaleSize.SelectedIndex].Height == vs.UpscaleHeight)
+                return;
+            vs.UpscaleHeight = VideoGen.UpscaleSizes[_vidUpscaleSize.SelectedIndex].Height;
+            VideoSettingsEdited();
+        };
+        var upscaleRow = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Children = {
+            Option(_vidUpscale, "Upscale finished videos", "Real-ESRGAN's anime model sharpens each finished video to the size below.", 0),
+            new Border { Margin = new Thickness(0, 6, 0, 0), Child = Row("Upscale size", _vidUpscaleSize) } } };
         var twosRow = Option(_vidTwos, "Anime timing (on 2s)", "Every other frame held for two: 12 drawings a second. Sound unchanged.", 0);
         var twosLine = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 8, 0, 0), Margin = new Thickness(0, 8, 0, 0), Child = twosRow };
         twosLine.SetResourceReference(Border.BorderBrushProperty, "Border");
@@ -915,6 +928,7 @@ public partial class MainWindow
                 _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
             // the web app's page: split, on 2s, the mode and its sliders
             (_vidSplit.IsChecked, _vidTwos.IsChecked, _vidReplan.IsChecked, _vidPlan.IsChecked, _vidSplit.IsEnabled, _vidUpscale.IsChecked) = (vs.SplitShots, vs.OnTwos, vs.ReplanShots, vs.UsePlanner, vs.UsePlanner, vs.Upscale);
+            _vidUpscaleSize.SelectedIndex = Array.FindIndex(VideoGen.UpscaleSizes, x => x.Height == VideoGen.UpscaleSize(vs.UpscaleHeight));
             (strength.Value, compression.Value) = (vs.FrameStrength, vs.Compression);
             foreach (RadioButton m in ((StackPanel)modes.Child).Children)
                 m.IsChecked = (string)m.Tag == "VideosMode" + vs.Mode.ToUpperInvariant();
@@ -972,6 +986,7 @@ public partial class MainWindow
         _vidTwos.IsChecked = s.OnTwos;
         _vidReplan.IsChecked = s.ReplanShots;
         (_vidPlan.IsChecked, _vidSplit.IsEnabled, _vidUpscale.IsChecked) = (s.UsePlanner, s.UsePlanner, s.Upscale);
+        _vidUpscaleSize.SelectedIndex = Array.FindIndex(VideoGen.UpscaleSizes, x => x.Height == VideoGen.UpscaleSize(s.UpscaleHeight));
         SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 
@@ -1346,21 +1361,28 @@ public partial class MainWindow
                     ApplyVideoSettings(s);
                     ReadVideoSettings();
                 });
-            Item("Upscale to 1080p", async () =>
+            var upscale = new MenuItem { Header = "Upscale to" }; // a copy at 1080p, 2K or 4K beside the video
+            foreach (var (height, name) in VideoGen.UpscaleSizes)
             {
-                if (UpscaleBlocked(path) is { } no)
+                var size = new MenuItem { Header = name };
+                size.Click += async (_, _) =>
                 {
-                    if (!no.Upscaler)
+                    if (UpscaleBlocked(path, height) is { } no)
                     {
-                        Toast(no.Why, "#FF667A");
-                        return;
+                        if (!no.Upscaler)
+                        {
+                            Toast(no.Why, "#FF667A");
+                            return;
+                        }
+                        if (SidebarAsk("Upscale to " + name, "The upscaler isn't installed. Download Real-ESRGAN (about 45 MB) and upscale this video?", "Download") is null
+                            || !await InstallVideoUpscalerAsync() || UpscaleBlocked(path, height) is not null)
+                            return;
                     }
-                    if (SidebarAsk("Upscale to 1080p", "The upscaler isn't installed. Download Real-ESRGAN (about 45 MB) and upscale this video?", "Download") is null
-                        || !await InstallVideoUpscalerAsync() || UpscaleBlocked(path) is not null)
-                        return;
-                }
-                await UpscaleCopyAsync(path);
-            });
+                    await UpscaleCopyAsync(path, height);
+                };
+                upscale.Items.Add(size);
+            }
+            menu.Items.Add(upscale);
             Item("Delete", () =>
             {
                 if (SidebarAsk("Delete video", _settings.DeletePermanently ? $"Delete {Path.GetFileName(path)} for good? It isn't moved to the Recycle Bin."

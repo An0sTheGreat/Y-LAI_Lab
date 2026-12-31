@@ -21,6 +21,7 @@ export const formToJob = f => {
     prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, maxSecondsFor(split), 10), fps: clamp(f.fps, 1, 60, 24),
     aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels),
     model: ['uncensored', 'minimax-h3'].includes(f.model) ? f.model : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos, replan: !!f.replan, plan, planner: f.planner || '',
+    upscale: !!f.upscale, upscaleTo: [1080, 1440, 2160].includes(Number(f.upscaleTo)) ? Number(f.upscaleTo) : 1080,
     mode: modeOf(f.mode), strength: strengthOf(f.strength), compression: clamp(f.compression, 0, 100, 18) };
 };
 
@@ -248,7 +249,7 @@ if (typeof document !== 'undefined') {
       h('div', { class: 'rowline' },
         h('small', {}, [p.seconds ? `${p.seconds} s` : '', p.fps ? `${p.fps} fps` : '', p.seed != null ? `seed ${p.seed}` : ''].filter(Boolean).join(' · ')),
         h('a', { class: 'iconbtn sm', href: apiUrl(p.url + '&download=1'), download: '', 'aria-label': 'Download video', title: 'Download' }, icon('download', 'ic sm')),
-        ...(/-1080p\.mp4$/i.test(p.path) ? [] : [h('button', { class: 'iconbtn sm', 'aria-label': 'Upscale to 1080p', title: 'Upscale to 1080p', onclick: () => upscale(p.path) }, '⤢')]),
+        ...(/-(1080p|2k|4k)\.mp4$/i.test(p.path) ? [] : [h('button', { class: 'iconbtn sm', 'aria-label': 'Upscale (the size set under Options)', title: 'Upscale', onclick: () => upscale(p.path) }, '⤢')]),
         h('button', { class: 'iconbtn sm', 'aria-label': 'Delete video', onclick: () => askDelete(p.path) }, '✕')));
   }
 
@@ -279,8 +280,9 @@ if (typeof document !== 'undefined') {
   }
 
   async function upscale(path) { // a "-1080p" copy beside it; the gallery shows it when the PC is done
-    try { await api.post('/api/videos/upscale', { path }); } catch (err) { fail(err); return; }
-    toast('Upscaling to 1080p on the PC…');
+    const height = Number($('#vidupscaleto').value);
+    try { await api.post('/api/videos/upscale', { path, height }); } catch (err) { fail(err); return; }
+    toast(`Upscaling to ${$('#vidupscaleto').selectedOptions[0].textContent} on the PC…`);
   }
 
   async function askDelete(path) {
@@ -311,6 +313,7 @@ if (typeof document !== 'undefined') {
       $('#vidsplit').classList.toggle('on', !!s.split);
       $('#vidtwos').classList.toggle('on', !!s.onTwos);
       $('#vidupscale').classList.toggle('on', !!s.upscale);
+      $('#vidupscaleto').value = String(s.upscaleTo || 1080);
       $('#vidreplan').classList.toggle('on', !!s.replan);
       $('#vidplan').classList.toggle('on', s.plan !== false);
       field('planner').replaceChildren(...(r.planners || []).map(p => h('option', { value: p.id }, p.name))); // the Shot planner: the Lead unless picked
@@ -387,7 +390,7 @@ if (typeof document !== 'undefined') {
       form.addEventListener('submit', async e => {
         e.preventDefault();
         const job = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
-          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan'), plan: isOn('#vidplan'), upscale: isOn('#vidupscale') });
+          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan'), plan: isOn('#vidplan'), upscale: isOn('#vidupscale'), upscaleTo: Number($('#vidupscaleto').value) });
         let r;
         try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : kept ? { keepFrame: true } : {}) }); } catch (err) { fail(err); return; }
         toast('Video queued');

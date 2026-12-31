@@ -46,6 +46,7 @@ public sealed class VideoGenSettings
     public bool UsePlanner { get; set; } = true;
     // Upscale to 1080p: each finished video of this PC's goes through Real-ESRGAN's anime video model (engine\video_upscale.py).
     public bool Upscale { get; set; }
+    public int UpscaleHeight { get; set; } = 1080; // the upscale's shorter side: 1080, 1440 (2K) or 2160 (4K) (VideoGen.UpscaleSizes)
     // The text encoder's file name (VideoGen.TextEncoders), "" = the model's recommended one; picking a model sets it back to "".
     public string TextEncoder { get; set; } = "";
     // The worker that plans shots (a role, as the chat's worker picker lists them), "" = the Lead ("planner").
@@ -170,6 +171,9 @@ internal static class VideoGen
     internal static string? VideosFolderOverride; // --video-smoke: a temp folder of its own
     public static string VideosFolder => VideosFolderOverride ?? Path.Combine(AppSettings.DataRoot, "videos");
     public static string EngineRoot => Path.Combine(AppSettings.DataRoot, "video-engine");
+    public static readonly (int Height, string Name)[] UpscaleSizes = [(1080, "1080p"), (1440, "2K"), (2160, "4K")];
+    public static int UpscaleSize(int height) => UpscaleSizes.Any(s => s.Height == height) ? height : 1080;
+    public static string UpscaleName(int height) => UpscaleSizes.First(s => s.Height == UpscaleSize(height)).Name;
     public static string UpscalerRoot => Path.Combine(AppSettings.DataRoot, "video-upscaler"); // realesrgan-ncnn-vulkan and its models
 
     public static JsonObject LoadTemplate() =>

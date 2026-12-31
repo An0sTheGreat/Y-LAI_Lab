@@ -33,6 +33,12 @@ class VideoUpscaleTests(unittest.TestCase):
         with av.open(str(out)) as f:
             self.assertEqual((f.streams.video[0].width, f.streams.video[0].height), (128, 128))
 
+    def test_the_model_scale_is_the_smallest_that_reaches_the_size(self):
+        import video_upscale
+        self.assertEqual([video_upscale.model_scale(576, h) for h in (1080, 1440, 2160)], [2, 3, 4])
+        self.assertEqual(video_upscale.model_scale(1080, 2160), 2)
+        self.assertEqual(video_upscale.model_scale(360, 2160), 4)  # more than 4x: the 4x model, then resized
+
     def test_target_size_keeps_the_aspect_on_the_short_side(self):
         import video_upscale
         self.assertEqual(video_upscale.target_size(1088, 576, 1080), (2040, 1080))
