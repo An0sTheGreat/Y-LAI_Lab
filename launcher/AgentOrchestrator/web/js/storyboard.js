@@ -13,7 +13,7 @@ export const LENGTHS = [30, 25, 20, 15, 10];
 // Aspect nearest its size is picked with it, and another Aspect gets a note (the later stills won't match the video).
 export const nearestAspect = (w, h) => !(w > 0 && h > 0) ? '16:9'
   : ASPECTS.reduce((best, a) => Math.abs(Math.log(ratio(a) * h / w)) < Math.abs(Math.log(ratio(best) * h / w)) ? a : best);
-export const pictureNote = (aspect, picture) => picture && picture !== aspect ? "The video takes your picture's shape: its other stills won't match it." : '';
+export const pictureNote = (aspect, picture) => picture && picture !== aspect ? `The video takes your picture's shape (${picture}), so these stills won't match it.` : '';
 export const ratio = aspect => { const [w, h] = String(aspect || '16:9').split(':').map(Number); return w > 0 && h > 0 ? w / h : 16 / 9; };
 
 // The page of cards: four a page (per: Infinity shows them all); at kept inside the pages.
@@ -23,7 +23,7 @@ export function pageOf(count, at, per = 4) {
   return { at: page, pages, from, to, label: `Shots ${from + 1}-${to} of ${count}` };
 }
 
-const VERB = { paint: 'paint', rewrite: 'rewrite', camera: 'camera' };
+const VERB = { paint: 'paint', rewrite: 'rewrite', camera: 'rewrite' }; // as the desktop's cards say it
 // What each card says about the queue: "Painting…" / "Rewriting…" for the running job, then its waiting jobs by place in the queue.
 export function shotStates(queue, count) {
   const run = queue?.running, waiting = queue?.waiting || [];
@@ -41,16 +41,11 @@ export function queueLine(queue) {
   return `${run.kind === 'paint' ? 'Painting' : 'Rewriting'} shot ${run.shot + 1}${n ? ` · ${n} waiting` : ''}`;
 }
 
-// The buttons: Write is the one locked while jobs run (it replaces the cards); Paint once written; Send once every still is painted.
-export function buttons(b, idea = b?.idea) {
-  const busy = !!b?.busy, written = !!b?.shots?.length;
-  return {
-    write: !busy && !!String(idea || '').trim(),
-    paint: written,
-    send: !busy && written && b.shots.every(s => s.still),
-    cancel: busy,
-  };
-}
+// The buttons as the PC's page has them (Write is the one locked while jobs run: it replaces the cards), Write also only with an idea
+// typed here (its save may still be on the way).
+export const buttons = (b, idea = b?.idea) => ({
+  write: !!b?.canWrite && !!String(idea || '').trim(), paint: !!b?.canPaint, send: !!b?.canSend, cancel: !!b?.cancel,
+});
 
 /* ---------- the screen ---------- */
 if (typeof document !== 'undefined') {
@@ -68,8 +63,6 @@ if (typeof document !== 'undefined') {
   // A field the user is typing in, or whose save is still pending, keeps its text when a poll comes in.
   const setText = (el, text, key) => { if (document.activeElement !== el && !sends.has(key)) el.value = text || ''; };
 
-  // The user's picture's nearest Aspect, from its thumbnail once loaded ('' none).
-  const picAspect = () => board?.picture && $('#sbpic').naturalWidth ? nearestAspect($('#sbpic').naturalWidth, $('#sbpic').naturalHeight) : '';
   const post = (action, body = {}) => api.post('/api/storyboard/' + action, body).then(r => { if (r?.board) draw(r.board); return r; });
   const report = err => [400, 409].includes(err?.status) && err.message ? toast(err.message) : fail(err);
 
@@ -104,7 +97,7 @@ if (typeof document !== 'undefined') {
       options($('#sbres'), (b.resolutions || RESOLUTIONS).map(r => [r, r]), b.resolution);
     }
     $('#sbwho').textContent = b.writerName || 'the writer';
-    const note = pictureNote($('#sbaspect').value, picAspect());
+    const note = pictureNote($('#sbaspect').value, b.pictureShape);
     $('#sbshape').textContent = note;
     $('#sbshape').hidden = !note;
     $('#sbpic').hidden = !b.picture;
@@ -231,14 +224,9 @@ if (typeof document !== 'undefined') {
         e.target.value = '';
         if (!file) return;
         const rd = new FileReader();
-        rd.onload = () => post('picture', { name: file.name, data: rd.result }).then(r => r?.note && toast(r.note), report);
-        // picking a picture picks the Aspect nearest its size (the video takes its shape)
-        const img = new Image();
-        img.onload = () => { URL.revokeObjectURL(img.src); $('#sbaspect').value = nearestAspect(img.naturalWidth, img.naturalHeight); later('inputs', inputs, true).catch(report); };
-        img.src = URL.createObjectURL(file);
+        rd.onload = () => post('picture', { name: file.name, data: rd.result }).then(r => r?.note && toast(r.note), report); // the PC picks its Aspect
         rd.readAsDataURL(file);
       });
-      $('#sbpic').addEventListener('load', () => board && draw(board)); // the note needs its size
       $('#sbpicclear').addEventListener('click', () => post('picture', { data: '' }).catch(report));
       $('#sbpic').addEventListener('click', () => board?.picture && openViewer([{ src: apiUrl(board.picture.url) }], 0));
     },

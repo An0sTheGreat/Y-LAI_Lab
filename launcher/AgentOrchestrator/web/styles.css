@@ -1825,6 +1825,15 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 .sbshot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .sbleft, .sbright, .sbedit { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .sbhead { display: flex; align-items: center; gap: 8px; }
+.sbhead b { white-space: nowrap; }
+.sbright { container-type: inline-size; }
+/* a narrow card (an iPad on its side): the camera list on its own line, the change box above its buttons */
+@container (max-width: 300px) {
+  .sbhead { flex-wrap: wrap; row-gap: 4px; }
+  .sbhead .muted { display: none; }
+  .sbhead select { max-width: none; flex: 1 1 100%; }
+}
+@container (max-width: 380px) { .sbask { flex-wrap: wrap; } .sbask input { flex: 1 1 100%; } }
 .sbhead .muted { margin: 0 0 0 auto; }
 .sbhead select { max-width: 60%; }
 .sbedit textarea { min-height: 70px; margin: 8px 0; }

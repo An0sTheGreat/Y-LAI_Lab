@@ -30,7 +30,7 @@ test('four cards a page, arrows only with more than four; a phone shows them all
 
 test('each card says what the queue does to it', () => {
   const queue = { running: { shot: 1, kind: 'paint' }, waiting: [{ shot: 2, kind: 'rewrite' }, { shot: 1, kind: 'camera' }, { shot: 2, kind: 'paint' }] };
-  assert.deepEqual(shotStates(queue, 4), ['', 'Painting… · Queued: camera #2', 'Queued: rewrite #1, paint #3', '']);
+  assert.deepEqual(shotStates(queue, 4), ['', 'Painting… · Queued: rewrite #2', 'Queued: rewrite #1, paint #3', '']);
   assert.deepEqual(shotStates({ running: { shot: 0, kind: 'camera' }, waiting: [] }, 1), ['Rewriting…']);
   assert.deepEqual(shotStates(null, 2), ['', '']);
   assert.equal(queueLine(queue), 'Painting shot 2 · 3 waiting');
@@ -38,15 +38,14 @@ test('each card says what the queue does to it', () => {
   assert.equal(queueLine({ waiting: [] }), '');
 });
 
-test('only Write locks while jobs run; Paint once written; Send once every still is painted', () => {
-  const shots = [{ still: '/a' }, { still: '' }];
-  assert.deepEqual(buttons({ idea: '', shots: [] }), { write: false, paint: false, send: false, cancel: false });
-  assert.deepEqual(buttons({ idea: 'a duel', shots: [] }), { write: true, paint: false, send: false, cancel: false });
-  assert.deepEqual(buttons({ idea: 'a duel', busy: true, shots }), { write: false, paint: true, send: false, cancel: true });
-  assert.equal(buttons({ idea: 'a duel', shots }).send, false);
-  assert.equal(buttons({ idea: 'a duel', shots: [{ still: '/a' }, { still: '/b' }] }).send, true);
-  assert.equal(buttons({ idea: '', shots: [] }, 'typed, not saved yet').write, true);
-  assert.equal(buttons(null, 'x').write, true);
+test('the buttons are the PC page\'s; Write also needs an idea typed here', () => {
+  const b = { idea: 'a duel', canWrite: true, canPaint: true, canSend: false, cancel: false };
+  assert.deepEqual(buttons(b), { write: true, paint: true, send: false, cancel: false });
+  assert.equal(buttons({ ...b, idea: '' }).write, false);
+  assert.equal(buttons({ ...b, idea: '' }, 'typed, not saved yet').write, true);
+  assert.equal(buttons({ ...b, canWrite: false }).write, false); // jobs running
+  assert.deepEqual(buttons({ canSend: true, cancel: true }), { write: false, paint: false, send: true, cancel: true });
+  assert.deepEqual(buttons(null, 'x'), { write: false, paint: false, send: false, cancel: false });
 });
 
 test('the screen is in the page: its section, its drawer row, its script, and the pinned two-column area', () => {

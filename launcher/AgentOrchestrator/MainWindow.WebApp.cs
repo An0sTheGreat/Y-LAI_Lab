@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -460,6 +460,10 @@ public partial class MainWindow
             ("POST", "/api/videos/unqueue") => await Dispatcher.InvokeAsync(() => WebVideosUnqueue(WebBody(body))),
             ("POST", "/api/videos/setup") => await Dispatcher.InvokeAsync(() => WebVideosSetup(WebBody(body))),
             ("POST", "/api/videos/delete") => await Dispatcher.InvokeAsync(() => WebVideosDelete(WebBody(body))),
+            ("GET", "/api/storyboard") => await Dispatcher.InvokeAsync(WebBoard),
+            ("GET", "/api/storyboard/still") => await Dispatcher.InvokeAsync(() => WebBoardStill(query.GetValueOrDefault("i"))),
+            ("GET", "/api/storyboard/picture") => await Dispatcher.InvokeAsync(WebBoardPicture),
+            ("POST", _) when path.StartsWith("/api/storyboard/") => await Dispatcher.InvokeAsync(() => WebBoardPost(path["/api/storyboard/".Length..], WebBody(body))),
             ("POST", "/api/videos/upscale") => await Dispatcher.InvokeAsync(() => WebVideosUpscale(WebBody(body))),
             ("GET", _) when path.StartsWith(one) => await Dispatcher.InvokeAsync(() => WebConversation(path[one.Length..])),
             ("GET", "/api/file") => WebFile(query.GetValueOrDefault("path"), int.TryParse(query.GetValueOrDefault("w"), out var fileWidth) ? fileWidth : 0),
@@ -1188,7 +1192,7 @@ public partial class MainWindow
                 return Fail($"renamed back: served [{string.Join(",", served)}], address {WebAppAddress}");
             served.Clear(); // the checks below count from the first publish
             served.Enqueue(bound);
-            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebVideosSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await LockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
+            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebVideosSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await LockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) || !await WebStoryboardSmoke(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);
