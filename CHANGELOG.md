@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## f15e3d2 — 2026-12-31
+### Desktop App
+- Storyboard: stills are now painted 16:9, the video's shape, even with Auto Aspect off. On a tall 9:16 canvas the image model stacked three frames into one picture.
+- Storyboard: the shot planner now writes a short prompt of its own for each still, meant to stop a close-up painting the character twice. Ask for the storyboard again to repaint saved stills.
+
 ## 5537045 — 2026-12-31
 ### Desktop App
 - Storyboard: the stills now show each cut's own camera angle (they were painted over the first frame, so they all looked alike), and the chat no longer stops with "Cannot reach 127.0.0.1:8080" while the chat model reloads after the pictures. You no longer need to attach a first frame to the chat.
