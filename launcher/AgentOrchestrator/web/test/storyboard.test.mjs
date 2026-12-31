@@ -1,19 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { videoShape, shapeNote, ratio, pageOf, shotStates, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
+import { nearestAspect, pictureNote, ratio, pageOf, shotStates, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
 
-test('the video takes the stills\' shape when Video Generation makes it, else the nearest', () => {
-  assert.deepEqual(ASPECTS.map(videoShape), ['16:9', '16:9', '16:9', '16:9', '1:1', '9:16', '9:16', '9:16']);
-  assert.equal(shapeNote('16:9'), '');
-  assert.equal(shapeNote('9:16'), '');
-  assert.equal(shapeNote('1:1'), '');
-  assert.match(shapeNote('21:9'), /only makes 16:9, 9:16 and 1:1.*16:9/);
-  assert.match(shapeNote('3:4'), /9:16/);
-  assert.equal(videoShape(''), '16:9');
+test('every Aspect works; a picture picks its nearest, and another Aspect gets a note', () => {
+  assert.equal(nearestAspect(1920, 1080), '16:9');
+  assert.equal(nearestAspect(1080, 1920), '9:16');
+  assert.equal(nearestAspect(1024, 1024), '1:1');
+  assert.equal(nearestAspect(1600, 1200), '4:3');
+  assert.equal(nearestAspect(2560, 1080), '21:9');
+  assert.equal(nearestAspect(832, 1216), '2:3');
+  assert.equal(nearestAspect(0, 0), '16:9');
+  assert.equal(pictureNote('16:9', ''), '');
+  assert.equal(pictureNote('16:9', '16:9'), '');
+  assert.match(pictureNote('21:9', '16:9'), /takes your picture's shape/);
   assert.equal(ratio('4:3'), 4 / 3);
   assert.equal(ratio('nope'), 16 / 9);
-  assert.deepEqual([RESOLUTIONS, LENGTHS], [['480p', '720p', '1080p', '1440p', '4K'], [30, 25, 20, 15, 10]]);
+  assert.deepEqual([ASPECTS, RESOLUTIONS, LENGTHS], [['16:9', '4:3', '3:2', '21:9', '1:1', '3:4', '2:3', '9:16'], ['480p', '720p', '1080p', '1440p', '4K'], [30, 25, 20, 15, 10]]);
 });
 
 test('four cards a page, arrows only with more than four; a phone shows them all', () => {

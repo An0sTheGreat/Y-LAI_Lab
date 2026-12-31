@@ -9,13 +9,11 @@ export const ASPECTS = ['16:9', '4:3', '3:2', '21:9', '1:1', '3:4', '2:3', '9:16
 export const RESOLUTIONS = ['480p', '720p', '1080p', '1440p', '4K'];
 export const LENGTHS = [30, 25, 20, 15, 10];
 
-// The video's shape: the stills' when Video Generation makes it (16:9, 9:16, 1:1), else the nearest.
-export const videoShape = aspect => {
-  const [w, h] = String(aspect || '16:9').split(':').map(Number), r = w / h;
-  return !(r > 0) ? '16:9' : r > 1.1 ? '16:9' : r < 0.9 ? '9:16' : '1:1';
-};
-export const shapeNote = aspect => videoShape(aspect) === (aspect || '16:9') ? ''
-  : `Video Generation only makes 16:9, 9:16 and 1:1, so the video is ${videoShape(aspect)}, the nearest to this shape.`;
+// The video starts on shot 1's still and takes its shape, so every Aspect works. A picture of the user's own is that still: the
+// Aspect nearest its size is picked with it, and another Aspect gets a note (the later stills won't match the video).
+export const nearestAspect = (w, h) => !(w > 0 && h > 0) ? '16:9'
+  : ASPECTS.reduce((best, a) => Math.abs(Math.log(ratio(a) * h / w)) < Math.abs(Math.log(ratio(best) * h / w)) ? a : best);
+export const pictureNote = (aspect, picture) => picture && picture !== aspect ? "The video takes your picture's shape: its other stills won't match it." : '';
 export const ratio = aspect => { const [w, h] = String(aspect || '16:9').split(':').map(Number); return w > 0 && h > 0 ? w / h : 16 / 9; };
 
 // The page of cards: four a page (per: Infinity shows them all); at kept inside the pages.
@@ -70,6 +68,8 @@ if (typeof document !== 'undefined') {
   // A field the user is typing in, or whose save is still pending, keeps its text when a poll comes in.
   const setText = (el, text, key) => { if (document.activeElement !== el && !sends.has(key)) el.value = text || ''; };
 
+  // The user's picture's nearest Aspect, from its thumbnail once loaded ('' none).
+  const picAspect = () => board?.picture && $('#sbpic').naturalWidth ? nearestAspect($('#sbpic').naturalWidth, $('#sbpic').naturalHeight) : '';
   const post = (action, body = {}) => api.post('/api/storyboard/' + action, body).then(r => { if (r?.board) draw(r.board); return r; });
   const report = err => [400, 409].includes(err?.status) && err.message ? toast(err.message) : fail(err);
 
@@ -104,11 +104,12 @@ if (typeof document !== 'undefined') {
       options($('#sbres'), (b.resolutions || RESOLUTIONS).map(r => [r, r]), b.resolution);
     }
     $('#sbwho').textContent = b.writerName || 'the writer';
-    const note = shapeNote($('#sbaspect').value);
+    const note = pictureNote($('#sbaspect').value, picAspect());
     $('#sbshape').textContent = note;
     $('#sbshape').hidden = !note;
     $('#sbpic').hidden = !b.picture;
     if (b.picture && $('#sbpic').dataset.url !== b.picture.url) { $('#sbpic').src = apiUrl(b.picture.url); $('#sbpic').dataset.url = b.picture.url; }
+    if (!b.picture) delete $('#sbpic').dataset.url;
     $('#sbpicclear').hidden = !b.picture;
     $('#sbpicbtn').textContent = b.picture ? 'Another picture' : 'Start from my picture';
     $('#sbstatus').textContent = queueLine(b.queue) || b.status || (b.shots?.length ? '' : 'Paint the stills unlocks once the shots are written.');
@@ -231,8 +232,13 @@ if (typeof document !== 'undefined') {
         if (!file) return;
         const rd = new FileReader();
         rd.onload = () => post('picture', { name: file.name, data: rd.result }).then(r => r?.note && toast(r.note), report);
+        // picking a picture picks the Aspect nearest its size (the video takes its shape)
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(img.src); $('#sbaspect').value = nearestAspect(img.naturalWidth, img.naturalHeight); later('inputs', inputs, true).catch(report); };
+        img.src = URL.createObjectURL(file);
         rd.readAsDataURL(file);
       });
+      $('#sbpic').addEventListener('load', () => board && draw(board)); // the note needs its size
       $('#sbpicclear').addEventListener('click', () => post('picture', { data: '' }).catch(report));
       $('#sbpic').addEventListener('click', () => board?.picture && openViewer([{ src: apiUrl(board.picture.url) }], 0));
     },
