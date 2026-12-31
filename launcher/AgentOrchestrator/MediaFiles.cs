@@ -38,11 +38,14 @@ internal static class MediaFiles
         var sidecar = Path.ChangeExtension(mp4, ".json");
         var frame = FirstFrame(sidecar);
         var ok = Delete(mp4) & Delete(sidecar) & Delete(Path.Combine(Path.GetDirectoryName(mp4)!, Path.GetFileNameWithoutExtension(mp4) + "-shots"));
-        if (frame is null || !File.Exists(frame) || !Same(Path.GetDirectoryName(frame), Path.Combine(VideoGen.VideosFolder, "frames")) || Same(frame, keepFrame) ||
-            Directory.EnumerateFiles(VideoGen.VideosFolder, "*.json").Any(other => Same(FirstFrame(other), frame)))
+        if (frame is null || !File.Exists(frame) || !Same(Path.GetDirectoryName(frame), Path.Combine(VideoGen.VideosFolder, "frames")) || FrameInUse(frame, keepFrame))
             return ok;
         return Delete(frame, picture: true) && ok;
     }
+
+    // A first frame keepFrame (the saved first-frame setting) or a gallery video's sidecar still uses.
+    private static bool FrameInUse(string frame, string? keepFrame) =>
+        Same(frame, keepFrame) || Directory.Exists(VideoGen.VideosFolder) && Directory.EnumerateFiles(VideoGen.VideosFolder, "*.json").Any(other => Same(FirstFrame(other), frame));
 
     private static string? FirstFrame(string sidecar)
     {
@@ -77,6 +80,8 @@ internal static class MediaFiles
                 DeleteVideo(file, keepFrame);
             else if (IsPicture(file))
             {
+                if (FrameInUse(file, keepFrame)) // a video's first frame stays while a video uses it
+                    continue;
                 Delete(file, picture: true);
                 Delete(Path.ChangeExtension(file, ".json"));
             }
@@ -166,13 +171,14 @@ internal static class MediaFiles
             Directory.CreateDirectory(Path.Combine(dir, "images"));
             var (pic, sharedPic, chatVideo, picSide) = (Make(@"images\pic.png"), Make(@"images\shared.png"), Video("chat", outside), Make(@"images\pic.json"));
             var (mine, other) = (store.Create(dir, "chat")!, store.Create(dir, "chat")!);
-            mine.Messages.Add(new("assistant", "x", null, [pic, sharedPic, chatVideo]));
+            mine.Messages.Add(new("assistant", "x", null, [pic, sharedPic, chatVideo, shared])); // shared: video "keep"'s first frame
             other.Messages.Add(new("assistant", "y", null, [sharedPic]));
             var media = ChatMedia(store, mine.Id, dir);
             store.Delete(mine.Id);
             DeleteChatMedia(media, null);
             Check(!File.Exists(pic) && !File.Exists(picSide) && !File.Exists(chatVideo) && !Directory.Exists(Path.Combine(videos, "chat-shots")) && File.Exists(sharedPic),
                 "a deleted chat takes only its own pictures and videos");
+            Check(File.Exists(shared), "a deleted chat keeps a picture that a gallery video uses as its first frame");
             // the startup sweep: an orphan shots folder goes, a kept one keeps only its plan, an unused frame goes, a used or saved one stays
             var sweep = Directory.CreateDirectory(Path.Combine(dir, "sweep", "frames")).Parent!.FullName;
             string In(string name) { var p = Path.Combine(sweep, name); Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllText(p, "x"); return p; }

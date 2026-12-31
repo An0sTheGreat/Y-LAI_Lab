@@ -64,10 +64,13 @@ internal sealed class ComfyRunner(HttpClient http)
 
         var input = Path.Combine(RunFolder, "input");
         var output = Path.Combine(RunFolder, "output");
-        foreach (var dir in new[] { input, output }) // our own ComfyUI's working copies (results are in the gallery already): emptied
+        // our own ComfyUI's working copies (results are in the gallery already): emptied outright, not via the Recycle Bin,
+        // which every server start would otherwise fill with scratch files; one in use is left
+        foreach (var dir in new[] { input, output })
             if (Directory.Exists(dir))
                 foreach (var entry in Directory.EnumerateFileSystemEntries(dir).ToList())
-                    MediaFiles.Delete(entry, MediaFiles.IsPicture(entry));
+                    try { if (Directory.Exists(entry)) Directory.Delete(entry, true); else File.Delete(entry); }
+                    catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         Directory.CreateDirectory(input);
         Directory.CreateDirectory(output);
         var yaml = e.ModelPathsYaml;
@@ -504,7 +507,7 @@ internal sealed class ComfyRunner(HttpClient http)
                     File.WriteAllText(f, "x");
                 }
                 var recycleWas = MediaFiles.Recycle;
-                MediaFiles.Recycle = p => { if (Directory.Exists(p)) Directory.Delete(p, true); else File.Delete(p); }; // never the real Recycle Bin
+                MediaFiles.Recycle = p => throw new InvalidOperationException("the run folder is scratch: never sent to the Recycle Bin");
                 var quits = new VideoEngine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "where.exe"), Path.Combine(dir, "main.py"), null, "folder");
                 try
                 {

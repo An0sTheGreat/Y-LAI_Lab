@@ -662,7 +662,8 @@ public partial class MainWindow
             Toast("Stop its reply or run first", "#F7C873");
             return;
         }
-        if (SidebarAsk("Delete chat", $"Delete \"{entry.Title}\"? This can't be undone.", "Delete") is null)
+        if (SidebarAsk("Delete chat", $"Delete \"{entry.Title}\"? This can't be undone. " +
+            (_settings.DeletePermanently ? "The pictures and videos only it shows go too, for good." : "The pictures and videos only it shows go to the Recycle Bin."), "Delete") is null)
             return;
         DeleteChatNow(entry.Id);
     }
