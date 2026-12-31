@@ -22,7 +22,7 @@ public partial class MainWindow
         var engine = CurrentVideoEngine();
         var missing = engine is null ? VideoGen.ModelsFor(s.Model, s.TextEncoder, s.SplitShots)
             : VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder), s.Model, s.TextEncoder, s.SplitShots);
-        return [.. VideoSetup.Needed(engine is not null, engine is not null && _vidSageHas == true, missing)];
+        return [.. VideoSetup.Needed(engine is not null, engine is not null && _vidSageHas == true, missing, s.Upscale && VideoSetup.UpscalerExe() is null)];
     }
 
     private async Task RefreshVideoSageAsync()
@@ -42,6 +42,8 @@ public partial class MainWindow
             return false;
         if (VideoSetupNeeded().Any(i => i.Kind == "file") && !await DownloadVideoModelsAsync())
             return false;
+        if (VideoSetupNeeded().Any(i => i.Kind == "upscaler") && !await InstallVideoUpscalerAsync())
+            return false;
         if (!sage)
             return true;
         await RefreshVideoSageAsync();
@@ -53,6 +55,7 @@ public partial class MainWindow
     {
         "engine" => InstallVideoEngineAsync(),
         "sage" => AddVideoSageAsync(),
+        "upscaler" => InstallVideoUpscalerAsync(),
         _ => DownloadVideoModelsAsync(item.Id),
     };
 
@@ -111,7 +114,7 @@ public partial class MainWindow
                 size.Margin = new Thickness(10, 0, 10, 0);
                 size.VerticalAlignment = VerticalAlignment.Center;
                 var go = Ghost(item.Kind switch { "engine" => "Install", "sage" => "Install", _ => "Download" }, "VideoSetupItem");
-                var waits = item.Kind != "engine" && engine is null;
+                var waits = item.Kind is "file" or "sage" && engine is null; // the upscaler needs no ComfyUI to install
                 go.IsEnabled = !running && !waits && !VideoBusy;
                 go.ToolTip = waits ? "Installs after ComfyUI (Download all does both)" : null;
                 go.Click += async (_, _) => await VideoSetupItemAsync(item);

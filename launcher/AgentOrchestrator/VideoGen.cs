@@ -44,6 +44,8 @@ public sealed class VideoGenSettings
     public bool ReplanShots { get; set; }
     // Use the shot planner: off, the prompt goes to the video model as typed (no shots, no rewrite into the model's format), and no split.
     public bool UsePlanner { get; set; } = true;
+    // Upscale to 1080p: each finished video of this PC's goes through Real-ESRGAN's anime video model (engine\video_upscale.py).
+    public bool Upscale { get; set; }
     // The text encoder's file name (VideoGen.TextEncoders), "" = the model's recommended one; picking a model sets it back to "".
     public string TextEncoder { get; set; } = "";
     // The worker that plans shots (a role, as the chat's worker picker lists them), "" = the Lead ("planner").
@@ -168,6 +170,7 @@ internal static class VideoGen
     internal static string? VideosFolderOverride; // --video-smoke: a temp folder of its own
     public static string VideosFolder => VideosFolderOverride ?? Path.Combine(AppSettings.DataRoot, "videos");
     public static string EngineRoot => Path.Combine(AppSettings.DataRoot, "video-engine");
+    public static string UpscalerRoot => Path.Combine(AppSettings.DataRoot, "video-upscaler"); // realesrgan-ncnn-vulkan and its models
 
     public static JsonObject LoadTemplate() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(LauncherLogic.FindWorkflowRoot() ?? throw new InvalidOperationException("Workflow root discovery failed."), "prompts", "ltx-2.5-video.json")))!.AsObject();

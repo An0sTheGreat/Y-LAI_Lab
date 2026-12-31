@@ -4689,7 +4689,7 @@ H3_CLIP_NOTE = ("\nThis video is one clip, rendered in one pass, and the video m
                 "dropping or merging one, and one shot when it asks for none; the shots' seconds are whole and add up exactly to the duration, any "
                 "length each. A later shot is a cut, not a continuation: its \"action\" begins with \"The camera cuts to\" and its new framing, and "
                 "says again where each one in frame is; it does not open on the previous shot's last frame. Each shot's \"action\" is 60 to 200 words. "
-                "Time each shot by what it holds, never evenly: a spoken line needs about 1 second for every 3 English words or 6 Japanese or "
+                "Time each shot by what it holds, never evenly: a spoken line needs about 1 second for every 3 English words or 8 Japanese or "
                 "Chinese characters, plus a beat after it; an action beat or a camera move 1 to 2 seconds. Seconds the original gives a clip "
                 "(\"Clip 1 (5 s)\") are a guide: keep them when its lines and beats fit, else lengthen that shot and take the time from the shots "
                 "with the least in them, so a line is never cut off by the next shot.")
@@ -4826,6 +4826,30 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
     return out
 
 
+def spoken_seconds(action: str) -> float:
+    """How long a shot's spoken lines (<d>[Language] words</d>) take: about 8 Japanese or Chinese characters or 3 English words a
+    second, and half a second after each line."""
+    lines = re.findall(r"<d>(?:\[[^\]]*\])?\s*(.*?)</d>", action, re.S)
+    words = lambda s: len(re.findall(r"[A-Za-z0-9']+", s))
+    wide = lambda s: len(re.findall(r"[^\sA-Za-z0-9'.,!?;:\"()-]", s))
+    return sum(wide(s) / 8 + words(s) / 3 + 0.5 for s in lines)
+
+
+def clip_timing(lengths: list[int], actions: list[str]) -> list[int]:
+    """The shots' whole seconds with each lengthened to its lines' time (spoken_seconds, at least 2 s a shot), a second at a time
+    from the shot with the most to spare; the total stays the same. A shot that can't get its time keeps what it can."""
+    need = [max(2, round(spoken_seconds(a))) for a in actions]
+    lengths = list(lengths)
+    for k in range(len(lengths)):
+        while lengths[k] < need[k]:
+            spare = max((j for j in range(len(lengths)) if j != k), key=lambda j: lengths[j] - need[j], default=None)
+            if spare is None or lengths[spare] - need[spare] <= 0:
+                break
+            lengths[spare] -= 1
+            lengths[k] += 1
+    return lengths
+
+
 def h3_clip(text: str, seconds: int, mode: str) -> str:
     """A plan's shots as one MiniMax H3 prompt, for a video rendered in one pass: [Shot 1], then each cut as "[Shot k] At mm:ss.mmm,"
     (MiniMax's guide 4.2), each character's look where it first appears, the shots' sounds once each. mode as h3_shots' ("first frame":
@@ -4837,7 +4861,8 @@ def h3_clip(text: str, seconds: int, mode: str) -> str:
     look, music, cast = str(plan.get("look") or "").strip(), str(plan.get("music") or "").strip(), plan_cast(plan)
     lengths = [i.get("seconds") for i in items]
     if not all(type(s) is int and s > 0 for s in lengths) or sum(lengths) != seconds:  # ponytail: an unusable timing is spread evenly
-        lengths = [seconds / len(items)] * len(items)
+        lengths = [seconds // len(items) + (k < seconds % len(items)) for k in range(len(items))]
+    lengths = clip_timing(lengths, [str(i["action"]) for i in items])
     shown, parts, sounds, at = set(), [], [], 0.0
     for k, (i, length) in enumerate(zip(items, lengths)):
         names = [n for n in dict.fromkeys(str(n).strip().lower() for n in (i.get("in_view") if isinstance(i.get("in_view"), list) else []))

@@ -441,9 +441,23 @@ public partial class MainWindow
             if (joins.Count != 3 || !joins.All(j => j.Twos && j.Fps == 24) || joins[0].Shots.Count != 1 || joins[0].Shots[0] != single || joins[1].Shots.Count != 2 ||
                 !File.Exists(single) || File.Exists(joins[0].Out) || !File.Exists(twosShots) || !File.Exists(kept2) || File.Exists(joins[2].Out))
                 return Fail("on 2s: " + string.Join(" | ", joins.Select(j => $"{j.Shots.Count} shots twos {j.Twos} -> {Path.GetFileName(j.Out)} left {File.Exists(j.Out)}")) + $", kept {File.Exists(kept2)}");
+
+            // Upscale to 1080p: this PC's finished video is upscaled in place; a failed upscale keeps the video as rendered
+            _settings.VideoGen.OnTwos = false;
+            _settings.VideoGen.Upscale = true;
+            var ups = new List<string>();
+            _videoUpscaleForSmoke = (src, output, ct) => { ups.Add(src); return File.WriteAllBytesAsync(output, [.. File.ReadAllBytes(src), 1, 0, 8, 0], ct); };
+            var big = await EnqueueVideo(new VideoJob("upscale", "", null, 5, 24, 19, "16:9", 1.0), false);
+            await Idle();
+            _videoUpscaleForSmoke = (src, output, ct) => { ups.Add(src); throw new InvalidOperationException("no Vulkan"); };
+            var kept3 = await EnqueueVideo(new VideoJob("upscale fails", "", null, 5, 24, 21, "16:9", 1.0), false);
+            await Idle();
+            if (ups.Count != 2 || ups[0] != big || !File.Exists(big) || !File.ReadAllBytes(big).TakeLast(4).SequenceEqual(new byte[] { 1, 0, 8, 0 }) || !File.Exists(kept3)
+                || File.Exists(Path.ChangeExtension(big, ".1080p.mp4")) || File.Exists(Path.ChangeExtension(kept3, ".1080p.mp4")))
+                return Fail($"upscale: {ups.Count} upscales, big {File.Exists(big)}, kept {File.Exists(kept3)}");
             return true;
         }
-        finally { _videoJoinForSmoke = null; _settings.VideoGen.OnTwos = false; }
+        finally { _videoJoinForSmoke = null; _videoUpscaleForSmoke = null; _settings.VideoGen.OnTwos = false; _settings.VideoGen.Upscale = false; }
     }
 
     // 7c. Planning (EnqueuePlannedVideoAsync): off, nothing is planned; on, the plan waits for a video holding the GPU, and a failed

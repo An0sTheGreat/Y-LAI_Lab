@@ -12,6 +12,7 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     internal Func<string, int, IReadOnlyList<string>, bool, CancellationToken, Task>? _videoJoinForSmoke; // --video-smoke: a join without PyAV
+    internal Func<string, string, CancellationToken, Task>? _videoUpscaleForSmoke; // --video-smoke: (in, out) an upscale without Real-ESRGAN
     internal Func<string, int, int, Task<IReadOnlyList<VideoShot>>>? _videoSplitForSmoke; // --video-smoke: a plan without the engine
     private readonly SemaphoreSlim _planGate = new(1, 1);
     private CancellationTokenSource _planCts = new(); // CancelVideos cancels and replaces it
@@ -232,6 +233,46 @@ public partial class MainWindow
         if (next.OutFolder is null) // another PC's temp folder: the share code deletes it whole
             MediaFiles.KeepOnlyPlan(Path.Combine(home, name + "-shots")); // the clips and stills go; the plan stays for a regenerate
         return mp4;
+    }
+
+    // Upscale to 1080p (VideoGenSettings.Upscale), in place: engine\video_upscale.py with the video engine's Python and Real-ESRGAN.
+    // No upscaler installed, or a failure, keeps the video as rendered (the log says why); a Cancel kills it.
+    private async Task UpscaleVideoAsync(string mp4, CancellationToken ct)
+    {
+        var temp = Path.ChangeExtension(mp4, ".1080p.mp4");
+        SetVideoState(99, "Upscaling to 1080p…");
+        try
+        {
+            if (_videoUpscaleForSmoke is { } fake)
+                await fake(mp4, temp, ct);
+            else
+            {
+                var exe = VideoSetup.UpscalerExe() ?? throw new ComfyException("the upscaler isn't installed (the Video tab's setup window installs it)");
+                var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed");
+                var script = LauncherLogic.EngineFile(LauncherLogic.FindWorkflowRoot() ?? throw new ComfyException("The app's engine folder wasn't found."), "video_upscale.py");
+                var psi = new ProcessStartInfo(engine.Python) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
+                foreach (var a in new[] { script, exe, mp4, temp, "1080" })
+                    psi.ArgumentList.Add(a);
+                using var p = Process.Start(psi) ?? throw new ComfyException("Couldn't start the video engine's Python.");
+                var error = p.StandardError.ReadToEndAsync(CancellationToken.None);
+                _ = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                try { await p.WaitForExitAsync(ct); }
+                catch (OperationCanceledException)
+                {
+                    try { p.Kill(entireProcessTree: true); }
+                    catch (InvalidOperationException) { } // already exited
+                    throw;
+                }
+                if (p.ExitCode != 0)
+                    throw new ComfyException((await error).Trim());
+            }
+            File.Move(temp, mp4, overwrite: true);
+        }
+        catch (Exception x) when (x is not OperationCanceledException) { Log("Video: the upscale to 1080p failed, keeping the video as rendered: " + x.Message); }
+        finally
+        {
+            try { File.Delete(temp); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     // Anime timing on 2s (VideoGenSettings.OnTwos) for a one-shot video, in place; a failure keeps the video as rendered.

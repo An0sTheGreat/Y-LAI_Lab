@@ -3362,6 +3362,24 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(prompt.count("silver-white hair, purple robe"), 1)  # each look once, where its character first appears
         self.assertIn("overall_soundscape: Rain. A crash.", prompt)
 
+    def test_h3_clip_gives_a_shot_its_dialogue_time(self):
+        # the 18:07 render: 5 even shots, so the warrior's shout spilled past the cut; a shot gets its lines' time (about 8 Japanese
+        # characters or 3 English words a second, half a second after each line), taken from the shots with the most to spare
+        line = lambda words: f'The man (S1) says: <d>[Japanese] {words}</d>'
+        clip = json.dumps({"look": "Anime.", "music": "", "cast": [], "shots": [
+            {"seconds": 5, "in_view": [], "action": "Over the shoulder. " + line("ここまで来られたのは運が良かったな…だが、すべてはここで終わる。") + " " + line("させるか！アガソーン王国は渡さない！"), "sound": ""},
+            {"seconds": 5, "in_view": [], "action": "The camera cuts to a side view as they clash.", "sound": ""},
+            {"seconds": 5, "in_view": [], "action": "The camera cuts to his boot.", "sound": ""},
+            {"seconds": 5, "in_view": [], "action": "The camera cuts to his face. " + line("馬鹿な…"), "sound": ""}]})
+        prompt = orchestrator.h3_clip(clip, 20, "text")
+        self.assertIn("[Shot 2] At 00:07.000, the camera cuts to a side view", prompt)
+        self.assertIn("[Shot 3] At 00:11.000,", prompt)
+        self.assertIn("[Shot 4] At 00:15.000,", prompt)
+        even = json.loads(clip)
+        for s in even["shots"]:
+            s["action"] = s["action"].split(" The man")[0].replace("Over the shoulder. ", "Over the shoulder.")
+        self.assertIn("[Shot 2] At 00:05.000,", orchestrator.h3_clip(json.dumps(even), 20, "text"))  # no lines: the plan's own seconds
+
     def test_ltx_single_clip_is_rewritten_as_one_paragraph(self):
         # LTX 2.5's guide: one present-tense paragraph, each cut named in prose ("A hard cut transitions to"), never a shot list
         asked = []
