@@ -396,8 +396,10 @@
                       <button type="button" class="switch" id="vidreplan" data-switch aria-label="Plan the shots again"></button></div>
                     <div class="rowline"><div><b>Anime timing (on 2s)</b><small>Every other frame held for two: 12 drawings a second. Sound unchanged.</small></div>
                       <button type="button" class="switch" id="vidtwos" data-switch aria-label="Anime timing (on 2s)"></button></div>
-                    <div class="rowline"><div><b>Upscale to 1080p</b><small>Real-ESRGAN's anime model sharpens each finished video to 1080p.</small></div>
-                      <button type="button" class="switch" id="vidupscale" data-switch aria-label="Upscale to 1080p"></button></div>
+                    <div class="rowline"><div><b>Upscale finished videos</b><small>Real-ESRGAN's anime model sharpens each finished video to the size below.</small></div>
+                      <button type="button" class="switch" id="vidupscale" data-switch aria-label="Upscale finished videos"></button></div>
+                    <label class="field"><span>Upscale size</span><select id="vidupscaleto" aria-label="Upscale size">
+                      <option value="1080">1080p</option><option value="1440">2K</option><option value="2160">4K</option></select></label>
                   </div>
                   <details class="vidsec vidfold"><summary><span class="secthead inline">Advanced</span></summary>
                     <label class="field"><span>Seed</span><input name="seed" inputmode="numeric" placeholder="Empty: random"></label>

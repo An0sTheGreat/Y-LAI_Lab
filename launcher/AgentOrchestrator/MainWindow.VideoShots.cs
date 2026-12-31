@@ -240,10 +240,10 @@ public partial class MainWindow
     private async Task UpscaleVideoAsync(string mp4, CancellationToken ct)
     {
         var temp = Path.ChangeExtension(mp4, ".1080p.mp4");
-        SetVideoState(99, "Upscaling to 1080p…");
+        SetVideoState(99, $"Upscaling to {VideoGen.UpscaleName(_settings.VideoGen.UpscaleHeight)}…");
         try
         {
-            await RunUpscalerAsync(mp4, temp, ct);
+            await RunUpscalerAsync(mp4, temp, _settings.VideoGen.UpscaleHeight, ct);
             File.Move(temp, mp4, overwrite: true);
         }
         catch (Exception x) when (x is not OperationCanceledException) { Log("Video: the upscale to 1080p failed, keeping the video as rendered: " + x.Message); }
@@ -254,15 +254,21 @@ public partial class MainWindow
     }
 
     internal string? _vidUpscaling; // the gallery video being upscaled (UpscaleCopyAsync)
-    private static string UpscaledName(string mp4) => Path.Combine(Path.GetDirectoryName(mp4)!, Path.GetFileNameWithoutExtension(mp4) + "-1080p.mp4");
+    // "<name>-1080p.mp4", "-2k" or "-4k"
+    private static string UpscaledName(string mp4, int height) =>
+        Path.Combine(Path.GetDirectoryName(mp4)!, $"{Path.GetFileNameWithoutExtension(mp4)}-{VideoGen.UpscaleName(height).ToLowerInvariant()}.mp4");
+    private static bool IsUpscaled(string mp4) =>
+        VideoGen.UpscaleSizes.Any(s => Path.GetFileNameWithoutExtension(mp4).EndsWith("-" + s.Name, StringComparison.OrdinalIgnoreCase));
 
     // Why the gallery's Upscale can't start for this video now; null: it can. upscaler: the reason is a missing upscaler.
-    private (string Why, bool Upscaler)? UpscaleBlocked(string mp4)
+    private (string Why, bool Upscaler)? UpscaleBlocked(string mp4, int height)
     {
         if (VideoBusy || _vidUpscaling is not null)
             return ("Wait for the video that's rendering or upscaling to finish.", false);
-        if (Path.GetFileNameWithoutExtension(mp4).EndsWith("-1080p", StringComparison.OrdinalIgnoreCase) || File.Exists(UpscaledName(mp4)))
-            return ("This video is already upscaled.", false);
+        if (IsUpscaled(mp4))
+            return ("This video is already upscaled: upscale the original instead.", false);
+        if (File.Exists(UpscaledName(mp4, height)))
+            return ($"This video is already upscaled to {VideoGen.UpscaleName(height)}.", false);
         if (_videoUpscaleForSmoke is null && VideoSetup.UpscalerExe() is null)
             return ("The upscaler isn't installed: turn on Upscale to 1080p on the Video tab and download it from the setup card.", true);
         return null;
@@ -270,25 +276,25 @@ public partial class MainWindow
 
     // The gallery's Upscale: "<name>-1080p.mp4" with a copy of the sidecar, beside the video (the original is kept). The caller checked
     // UpscaleBlocked. ponytail: no Cancel, and a render queued meanwhile shares the GPU with it (Real-ESRGAN is small); a queue gate if that bites.
-    private async Task UpscaleCopyAsync(string mp4)
+    private async Task UpscaleCopyAsync(string mp4, int height)
     {
-        var output = UpscaledName(mp4);
+        var output = UpscaledName(mp4, height);
         var temp = Path.ChangeExtension(output, ".part.mp4");
         _vidUpscaling = mp4;
-        SetVideoState(0, $"Upscaling {Path.GetFileName(mp4)} to 1080p…");
+        SetVideoState(0, $"Upscaling {Path.GetFileName(mp4)} to {VideoGen.UpscaleName(height)}…");
         try
         {
-            await RunUpscalerAsync(mp4, temp, CancellationToken.None);
+            await RunUpscalerAsync(mp4, temp, height, CancellationToken.None);
             File.Move(temp, output);
             var sidecar = Path.ChangeExtension(mp4, ".json");
             if (File.Exists(sidecar))
                 File.Copy(sidecar, Path.ChangeExtension(output, ".json"));
-            SetVideoState(100, "Upscaled to 1080p");
+            SetVideoState(100, $"Upscaled to {VideoGen.UpscaleName(height)}");
             Toast("Upscaled: " + Path.GetFileName(output));
         }
         catch (Exception x)
         {
-            Log("Video: the upscale to 1080p failed: " + x.Message);
+            Log($"Video: the upscale to {VideoGen.UpscaleName(height)} failed: " + x.Message);
             SetVideoState(0, "Upscale failed: " + x.Message);
             Toast("The upscale failed (see the log)", "#FF667A");
         }
@@ -301,7 +307,7 @@ public partial class MainWindow
     }
 
     // engine\video_upscale.py with the video engine's Python and Real-ESRGAN: src upscaled into output; a Cancel kills it.
-    private async Task RunUpscalerAsync(string mp4, string temp, CancellationToken ct)
+    private async Task RunUpscalerAsync(string mp4, string temp, int height, CancellationToken ct)
     {
             if (_videoUpscaleForSmoke is { } fake)
                 await fake(mp4, temp, ct);
@@ -311,7 +317,7 @@ public partial class MainWindow
                 var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed");
                 var script = LauncherLogic.EngineFile(LauncherLogic.FindWorkflowRoot() ?? throw new ComfyException("The app's engine folder wasn't found."), "video_upscale.py");
                 var psi = new ProcessStartInfo(engine.Python) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
-                foreach (var a in new[] { script, exe, mp4, temp, "1080" })
+                foreach (var a in new[] { script, exe, mp4, temp, VideoGen.UpscaleSize(height).ToString() })
                     psi.ArgumentList.Add(a);
                 using var p = Process.Start(psi) ?? throw new ComfyException("Couldn't start the video engine's Python.");
                 var error = p.StandardError.ReadToEndAsync(CancellationToken.None);

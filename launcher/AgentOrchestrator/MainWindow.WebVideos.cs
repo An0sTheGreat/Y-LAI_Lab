@@ -41,7 +41,7 @@ public partial class MainWindow
             {
                 prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels,
                 model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
-                split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, plan = s.UsePlanner, upscale = s.Upscale, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
+                split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, plan = s.UsePlanner, upscale = s.Upscale, upscaleTo = VideoGen.UpscaleSize(s.UpscaleHeight), mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
                 planner = ShotPlannerRole(),
                 // the saved first frame (the tab's, or the last one the phone sent): the page shows it and keeps using it until replaced or cleared
                 firstFrame = File.Exists(s.FirstFrame) ? new { name = Path.GetFileName(s.FirstFrame), url = "/api/videos/frame?v=" + File.GetLastWriteTimeUtc(s.FirstFrame).Ticks } : null,
@@ -119,6 +119,8 @@ public partial class MainWindow
             return (409, new { error = "A setup step is running" });
         page.UsePlanner = WebBool(s, "plan") ?? page.UsePlanner;
         page.Upscale = WebBool(s, "upscale") ?? page.Upscale;
+        if (s.ValueKind == JsonValueKind.Object && s.TryGetProperty("upscaleTo", out var to) && to.TryGetInt32(out var height))
+            page.UpscaleHeight = VideoGen.UpscaleSize(height);
         var split = (WebBool(s, "split") ?? page.SplitShots) && page.UsePlanner; // no planner, no shots // before Duration's clamp: 30 s with shots, else 20
         var seconds = (int)Math.Clamp(Number("seconds") ?? page.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(split));
         var fps = (int)Math.Clamp(Number("fps") ?? _settings.VideoGen.Fps, 1, 60);
@@ -246,9 +248,11 @@ public partial class MainWindow
     {
         if (WebVideoPath(WebField(body, "path")) is not { } full)
             return WebNotFound;
-        if (UpscaleBlocked(full) is { } no)
+        var height = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("height", out var h) && h.TryGetInt32(out var asked) ? VideoGen.UpscaleSize(asked)
+            : VideoGen.UpscaleSize(_settings.VideoGen.UpscaleHeight);
+        if (UpscaleBlocked(full, height) is { } no)
             return (409, new { error = no.Why });
-        _ = UpscaleCopyAsync(full);
+        _ = UpscaleCopyAsync(full, height);
         return (202, new { started = true });
     }
 
@@ -406,11 +410,22 @@ public partial class MainWindow
                     await Task.Delay(50);
                 if (!File.Exists(copy) || new FileInfo(copy).Length != 1001 || !File.Exists(Path.ChangeExtension(copy, ".json")) || new FileInfo(mp4).Length != 1000)
                     return Fail($"upscale: copy {File.Exists(copy)}, its sidecar {File.Exists(Path.ChangeExtension(copy, ".json"))}, original {new FileInfo(mp4).Length} bytes");
-                if (await Call("/api/videos/upscale", new { path = mp4 }) is not (409, { } again) || again["error"]?.ToString() != "This video is already upscaled."
+                if (await Call("/api/videos/upscale", new { path = mp4 }) is not (409, { } again) || again["error"]?.ToString() != "This video is already upscaled to 1080p."
                     || (await Call("/api/videos/upscale", new { path = outside })).Status != 404)
                     return Fail("a second upscale was not 409, or outside the folder not 404");
-                File.Delete(copy);
-                File.Delete(Path.ChangeExtension(copy, ".json"));
+                // 4K is its own copy, "-4k"; an upscaled copy isn't upscaled again
+                var fourK = Path.Combine(smokeVideos, "smoke-web-4k.mp4");
+                if ((await Call("/api/videos/upscale", new { path = mp4, height = 2160 })).Status != 202)
+                    return Fail("upscale to 4K did not start");
+                for (var i = 0; i < 100 && _vidUpscaling is not null; i++)
+                    await Task.Delay(50);
+                if (!File.Exists(fourK) || (await Call("/api/videos/upscale", new { path = copy, height = 2160 })).Status != 409)
+                    return Fail($"upscale to 4K: copy {File.Exists(fourK)}, or an upscaled copy upscaled again");
+                foreach (var f in new[] { copy, fourK })
+                {
+                    File.Delete(f);
+                    File.Delete(Path.ChangeExtension(f, ".json"));
+                }
             }
             finally { _videoUpscaleForSmoke = null; }
 
