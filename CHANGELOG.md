@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 158ccab — 2026-12-31
 ### Desktop App
 - New **Storyboard** tab, just above Video Generation. Say what should happen in your own words and pick a chat model to write it: it writes the look (or uses your picture's original prompt), the shots and a camera for each. Change a camera or ask for a change, paint the stills with your Images page model, then send it all to Video Generation.
 - Storyboard is no longer a chat tool.
