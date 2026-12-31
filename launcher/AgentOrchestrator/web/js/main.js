@@ -3,7 +3,7 @@
 // start() runs on DOMContentLoaded, after every module script has run.
 import { api, setToken, nextWait, tailnetOf, failAction, baseOf, startBase, gone, latestOnly } from './api.js';
 import { signIn } from './lock.js';
-import { makeRouter, keyboardBox, swipeIntent } from './util.js';
+import { makeRouter, keyboardBox, swipeIntent, deleteChatText } from './util.js';
 import { h } from './h.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -114,8 +114,11 @@ $('#confirmyes').addEventListener('click', () => { const yes = onConfirm; onConf
 
 // Deletes a chat on the PC once confirmed: the open one gives way to a new chat, else the panel's list reloads; a refusal (409) is
 // the server's toast.
-export function askDeleteChat(id, title) {
-  confirmSheet('Delete chat', `Delete "${title}"? This can't be undone.`, async () => {
+// Whether the PC deletes for good (Settings > General > Deleted files go to), asked as a confirm opens; unknown: for good.
+export const deletesForGood = () => api.get('/api/settings').then(s => s.general?.deleteTo !== 'recycle', () => true);
+
+export async function askDeleteChat(id, title) {
+  confirmSheet('Delete chat', deleteChatText(title, await deletesForGood()), async () => {
     try { await api.post('/api/conversation/' + encodeURIComponent(id) + '/delete'); } catch (err) { fail(err); return; }
     if (current().params?.id === id) openRoot('chat', { id: null }); else chatsChanged();
   });

@@ -170,7 +170,7 @@ internal sealed class ConversationStore
     }
 
     // The files under `folder` that conversation `id`'s messages show and no other conversation does: a deleted chat's own
-    // screenshots (MainWindow.Sidebar.cs DeleteChatNow). A path that can't be read as one is skipped.
+    // media (MediaFiles.ChatMedia). A path that can't be read as one is skipped.
     public List<string> FilesOnlyIn(string id, string folder)
     {
         if (Get(id) is not { } conv)

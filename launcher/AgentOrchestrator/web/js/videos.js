@@ -3,7 +3,7 @@
 // part loads only in a page.
 import { api, apiUrl } from './api.js';
 import { h, icon } from './h.js';
-import { videoSrc, tookText } from './util.js';
+import { videoSrc, tookText, deleteText } from './util.js';
 
 export { videoSrc };
 
@@ -107,7 +107,7 @@ export const pollDelay = busy => busy ? 1000 : 5000;
 
 /* ---------- the screen ---------- */
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, confirmSheet, pinned, openSheet, closeOverlays } = await import('./main.js');
+  const { registerScreen, fail, toast, confirmSheet, deletesForGood, pinned, openSheet, closeOverlays } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
   let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, kept = false, thumb = '', wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null, page = {};
@@ -277,8 +277,8 @@ if (typeof document !== 'undefined') {
     drawMain();
   }
 
-  function askDelete(path) {
-    confirmSheet('Delete video', `Delete this video from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
+  async function askDelete(path) {
+    confirmSheet('Delete video', deleteText('video', $('[data-pc-name]').textContent, await deletesForGood()), async () => {
       try { await api.post('/api/videos/delete', { path }); } catch (err) { fail(err); return; }
       gallery = gallery.filter(p => p.path !== path);
       drawGallery();

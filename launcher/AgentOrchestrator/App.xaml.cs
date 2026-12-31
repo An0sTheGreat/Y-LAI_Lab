@@ -196,6 +196,7 @@ public partial class App : Application
             Strata.Runner = (_, _, _, _) => Task.FromResult((1, "")); // never the real Strata: the user may be using it
             (Strata.Leftovers, Strata.Kill) = (() => [], _ => { }); // nor its processes (Unload all ends any it finds)
             AgentOrchestrator.MainWindow.NoFeedSchedule = true; // no feed fetches from a smoke
+            AgentOrchestrator.MainWindow.NoMediaSweep = true; // nor the startup sweep of the videos folder
             AgentOrchestrator.MainWindow.NoStrataWatch = true; // nor background Strata looks
             NoRealBasalt(); // nor the real Basalt
             var failed = false;
@@ -237,6 +238,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.NoStrataWatch = true;
             NoRealBasalt();
             AgentOrchestrator.MainWindow.NoFeedSchedule = true;
+            AgentOrchestrator.MainWindow.NoMediaSweep = true;
             AgentOrchestrator.MainWindow.NoTailnet = true; // the pictures never reach this PC's tailnet
             var window = new MainWindow
             {
@@ -261,6 +263,7 @@ public partial class App : Application
         if (Array.FindIndex(e.Args, a => a.Equals("--image-share-loopback", StringComparison.OrdinalIgnoreCase)) is var share and >= 0 && share + 1 < e.Args.Length &&
             int.TryParse(e.Args[share + 1], out var port))
         {
+            AgentOrchestrator.MainWindow.NoMediaSweep = true;
             var window = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
                 WindowState = WindowState.Normal }; // a saved maximized window can't be shown without activating
             window.Show();
@@ -278,6 +281,7 @@ public partial class App : Application
         {
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-dev-{Guid.NewGuid():N}"));
             AgentOrchestrator.MainWindow.NoTailnet = true; // no pairing or sync with this PC's real tailnet
+            AgentOrchestrator.MainWindow.NoMediaSweep = true;
             var window = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
                 WindowState = WindowState.Normal };
             window.Show();
@@ -292,6 +296,7 @@ public partial class App : Application
         // picture was saved and the image server was stopped after it.
         if (Array.FindIndex(e.Args, a => a.Equals("--image-chat-live", StringComparison.OrdinalIgnoreCase)) is var live and >= 0 && live + 2 < e.Args.Length)
         {
+            AgentOrchestrator.MainWindow.NoMediaSweep = true;
             var window = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
                 WindowState = WindowState.Normal };
             window.Show();

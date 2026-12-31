@@ -123,6 +123,12 @@ export function todoRows(items) {
 
 // A saved video's URL on the PC (the Video Generation page and a chat's video line).
 export const videoSrc = path => '/api/videos/file?path=' + encodeURIComponent(path);
+// The confirm texts for the PC's deletes, by Settings > General > Deleted files go to (permanent: deleted for good).
+export const deleteText = (what, pc, permanent) => permanent
+  ? `Delete this ${what} from ${pc} for good? It can't be brought back.`
+  : `Delete this ${what} from ${pc}? It goes to the Recycle Bin on the PC.`;
+export const deleteChatText = (title, permanent) => `Delete "${title}"? This can't be undone. The pictures and videos only it shows go ` +
+  (permanent ? 'too, for good.' : 'to the Recycle Bin on the PC.');
 // A gallery thumbnail's time to make (the PC's GenTime.Text): 42s, 3m 05s, 1h 02m; '' without one.
 export const tookText = s => {
   if (typeof s !== 'number' || !Number.isFinite(s)) return '';

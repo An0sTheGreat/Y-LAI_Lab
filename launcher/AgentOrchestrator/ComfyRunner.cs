@@ -64,6 +64,10 @@ internal sealed class ComfyRunner(HttpClient http)
 
         var input = Path.Combine(RunFolder, "input");
         var output = Path.Combine(RunFolder, "output");
+        foreach (var dir in new[] { input, output }) // our own ComfyUI's working copies (results are in the gallery already): emptied
+            if (Directory.Exists(dir))
+                foreach (var entry in Directory.EnumerateFileSystemEntries(dir).ToList())
+                    MediaFiles.Delete(entry, MediaFiles.IsPicture(entry));
         Directory.CreateDirectory(input);
         Directory.CreateDirectory(output);
         var yaml = e.ModelPathsYaml;
@@ -493,6 +497,14 @@ internal sealed class ComfyRunner(HttpClient http)
 
                 // our own launch: a "Python" that exits at once (where.exe refuses ComfyUI's flags) throws with its output; the YAML names the models folder
                 RunFolderOverride = Path.Combine(dir, "run");
+                var leftovers = new[] { Path.Combine(RunFolder, "input", "old.png"), Path.Combine(RunFolder, "output", "video", "old.mp4") };
+                foreach (var f in leftovers)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+                    File.WriteAllText(f, "x");
+                }
+                var recycleWas = MediaFiles.Recycle;
+                MediaFiles.Recycle = p => { if (Directory.Exists(p)) Directory.Delete(p, true); else File.Delete(p); }; // never the real Recycle Bin
                 var quits = new VideoEngine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "where.exe"), Path.Combine(dir, "main.py"), null, "folder");
                 try
                 {
@@ -500,6 +512,9 @@ internal sealed class ComfyRunner(HttpClient http)
                     Check(false, "a server that exits must throw");
                 }
                 catch (ComfyException e) { Check(e.Message.Contains("stopped while starting") && e.Message.Split('\n') is [_, { Length: > 0 }, ..], "exit message carries output: " + e.Message); }
+                finally { MediaFiles.Recycle = recycleWas; }
+                Check(Directory.GetFileSystemEntries(Path.Combine(RunFolder, "input")).Length == 0 && Directory.GetFileSystemEntries(Path.Combine(RunFolder, "output")).Length == 0,
+                    "our own server starts with its input and output emptied");
                 Check(File.ReadAllText(Path.Combine(RunFolder, "model-paths.yaml")).Contains(Path.Combine(dir, "models")) && Directory.Exists(Path.Combine(RunFolder, "input")), "own server's run folder");
             }).GetAwaiter().GetResult();
 

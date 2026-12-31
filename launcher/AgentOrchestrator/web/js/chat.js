@@ -4,7 +4,7 @@
 import { api, apiUrl } from './api.js';
 import { h, icon } from './h.js';
 import { renderMarkdown } from './markdown.js';
-import { ago, longPress, todoFromTool, todoShown, todoRows, videoSrc } from './util.js';
+import { ago, longPress, todoFromTool, todoShown, todoRows, videoSrc, deleteText } from './util.js';
 import { speakButton, stopSpeech, autoSpeak } from './speak.js';
 
 /* ---------- the live reply: pure ---------- */
@@ -251,7 +251,7 @@ export let showIn = () => {};
 export let outgoing = () => {}, sent = () => {};
 
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, replace, confirmSheet, askDeleteChat, closeOverlays, askName, openSheet, chatsChanged } = await import('./main.js');
+  const { registerScreen, fail, toast, replace, confirmSheet, deletesForGood, askDeleteChat, closeOverlays, askName, openSheet, chatsChanged } = await import('./main.js');
   const { openViewer, viewerRemove } = await import('./viewer.js');
   replaceScreen = replace;
   const $ = s => document.querySelector(s);
@@ -266,8 +266,8 @@ if (typeof document !== 'undefined') {
   const deleted = new Set(); // pictures deleted from here: redraws show them deleted
   const missing = text => h('span', { class: 'pic-missing' }, text);
   // A tap opens the chat's pictures in the viewer (viewer.js), Delete for a generated one; a long press deletes too.
-  const askDelete = (src, path, done) => confirmSheet('Delete picture',
-    `Delete this picture from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
+  const askDelete = async (src, path, done) => confirmSheet('Delete picture',
+    deleteText('picture', $('[data-pc-name]').textContent, await deletesForGood()), async () => {
       try { await api.post('/api/picture/delete', { path }); } catch (err) { fail(err); return; }
       deleted.add(src);
       for (const el of msgs.querySelectorAll('img.pic')) if (el.dataset.src === src) el.replaceWith(missing('Picture deleted'));

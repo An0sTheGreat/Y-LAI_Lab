@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions, todoRows , tookText } from '../js/util.js';
+import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions, todoRows , tookText, deleteText, deleteChatText } from '../js/util.js';
 
 test('keyboardBox: the visual viewport while the keyboard is up, null while it is down or missing', () => {
   assert.deepEqual(keyboardBox({ height: 420, offsetTop: 250 }, 844), { height: 420, top: 250 });
@@ -183,4 +183,11 @@ test('tookText: a thumbnail\'s time to make, as the PC writes it', () => {
   assert.equal(tookText(3720), '1h 02m');
   assert.equal(tookText(undefined), '');
   assert.equal(tookText(null), '');
+});
+
+test('deleteText, deleteChatText: the confirm follows Deleted files go to', () => {
+  assert.equal(deleteText('video', 'PC1', false), 'Delete this video from PC1? It goes to the Recycle Bin on the PC.');
+  assert.equal(deleteText('picture', 'PC1', true), "Delete this picture from PC1 for good? It can't be brought back.");
+  assert.match(deleteChatText('Notes', false), /^Delete "Notes"\? This can't be undone\. The pictures and videos only it shows go to the Recycle Bin on the PC\.$/);
+  assert.match(deleteChatText('Notes', true), /pictures and videos only it shows go too, for good\.$/);
 });
