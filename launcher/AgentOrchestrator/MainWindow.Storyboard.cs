@@ -803,11 +803,13 @@ public partial class MainWindow
         var v = _settings.VideoGen;
         (v.Prompt, v.Seconds, v.FirstFrame, v.SplitShots, v.UsePlanner) = (_sbVideoPrompt, _board.Sum(s => s.Seconds), _board[0].Still, true, true);
         ApplyVideoSettings(v);
+        v.Prompt = _vidPrompt.Text; // the box's own text is the key the queue looks the storyboard up by
         VideoSettingsEdited();
         _settings.Save();
         try
         {
             SaveBoard(VideoGen.StoryboardsFolder, _vidPrompt.Text);
+            ShowVideoStoryboard();
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException)
         {
@@ -1052,6 +1054,67 @@ public partial class MainWindow
         MarkBoard();
     }
 
+    private Border? _vidBoard; // Video Generation's Storyboard section
+    private WrapPanel _vidBoardStills = null!;
+    private TextBlock _vidBoardNote = null!;
+
+    // The storyboard Video Generation has for its prompt, length and first frame (the queue's own lookup), null without one.
+    internal List<VideoShot>? SentStoryboard() => _settings.VideoGen is { FirstFrame.Length: > 0 } v
+        ? VideoGen.SavedPlan(VideoGen.StoryboardsFolder, v.Prompt, v.Seconds, VideoGen.H3ShotMin) : null;
+
+    // Its stills on the tab, by shot, and the settings that would drop or change it locked until Reset. A model or switch that is
+    // not set for a storyboard stays open, so it can be.
+    private void ShowVideoStoryboard()
+    {
+        if (_vidBoard is null)
+            return;
+        var v = _settings.VideoGen;
+        var shots = SentStoryboard();
+        var on = shots is not null;
+        _vidBoard.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        (_vidPrompt.IsReadOnly, _vidPrompt.Opacity) = (on, on ? 0.5 : 1);
+        var seconds = (FrameworkElement)((FrameworkElement)_vidSeconds.Parent).Parent; // the whole stepper
+        (seconds.IsEnabled, seconds.Opacity) = (!on, on ? 0.4 : 1);
+        (_vidFirstZone.IsEnabled, _vidFirstZone.Opacity) = (!on, on ? 0.5 : 1);
+        _vidModel.IsEnabled = !(on && v.Model == VideoGen.MiniMaxH3);
+        _vidPlan.IsEnabled = !(on && v.UsePlanner);
+        _vidSplit.IsEnabled = v.UsePlanner && !(on && v.SplitShots);
+        _vidReplan.IsEnabled = _vidPlanner.IsEnabled = !on; // neither is used with a storyboard
+        _vidBoardStills.Children.Clear();
+        if (shots is null)
+            return;
+        var stills = shots.Select((s, i) => i == 0 ? v.FirstFrame : s.Picture ?? "").ToList();
+        var there = stills.Where(File.Exists).ToList();
+        for (var i = 0; i < stills.Count; i++)
+        {
+            var path = stills[i];
+            var image = new Image { Width = 116, Height = 66, Stretch = Stretch.Uniform, Source = File.Exists(path) ? BoardBitmap(path, 232) : null };
+            var frame = new Border { Child = image, Width = 116, Height = 66, Cursor = Cursors.Hand };
+            frame.SetResourceReference(Border.BackgroundProperty, "Field");
+            frame.SetResourceReference(Border.CornerRadiusProperty, "SmallRadius");
+            frame.MouseLeftButtonUp += (_, _) =>
+            {
+                if (File.Exists(path))
+                    ShowImage(path, there, there.IndexOf(path));
+            };
+            var label = BoardMuted($"Shot {i + 1} · {shots[i].Seconds} s" + (File.Exists(path) ? "" : " · picture missing"));
+            _vidBoardStills.Children.Add(new StackPanel { Width = 116, Margin = new Thickness(0, 0, 8, 6), Children = { frame, label } });
+        }
+        _vidBoardNote.Text = v.Model != VideoGen.MiniMaxH3 ? "Choose MiniMax H3 to use these stills."
+            : !v.UsePlanner || !v.SplitShots ? "Turn on the shot planner and Split long videos into shots to use these stills."
+            : "Generate uses these. Reset to change the prompt, length or first frame.";
+    }
+
+    // Takes the storyboard off the tab (the saved files and the Storyboard tab's board stay): no prompt or first frame, nothing locked.
+    internal void ResetVideoStoryboard()
+    {
+        if (VideosView.Children.Count == 0)
+            BuildVideosPage();
+        _vidPrompt.Text = _settings.VideoGen.Prompt = "";
+        SetFirstFrame("");
+        VideoSettingsEdited();
+    }
+
     // --storyboard-live (App.xaml.cs): the page in a 1920x1080 window, saved as <folder>\*.png with report.txt. An idea
     // "@plan.json" shows that plan with its "still" pictures (layout only, no GPU); any other idea is a real write, paint,
     // queued camera change and repaint (uses the GPU; "?idea" stops after writing). Nothing is sent to Video Generation and no setting is saved.
@@ -1062,16 +1125,17 @@ public partial class MainWindow
         (Width, Height) = (1920, 1080);
         OpenStoryboard();
         var report = "";
-        async Task Shoot(string name)
+        async Task Shoot(string name, FrameworkElement? view = null)
         {
             await Task.Delay(800);
-            var shot = new RenderTargetBitmap((int)StoryboardView.ActualWidth, (int)StoryboardView.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            view ??= StoryboardView;
+            var shot = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             var copy = new DrawingVisual(); // the whole view, not just what is drawn in it
             using (var d = copy.RenderOpen())
             {
-                var all = new Rect(0, 0, StoryboardView.ActualWidth, StoryboardView.ActualHeight);
+                var all = new Rect(0, 0, view.ActualWidth, view.ActualHeight);
                 d.DrawRectangle(Background, null, all);
-                d.DrawRectangle(new VisualBrush(StoryboardView) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = all }, null, all);
+                d.DrawRectangle(new VisualBrush(view) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = all }, null, all);
             }
             shot.Render(copy);
             var png = new PngBitmapEncoder();
@@ -1149,6 +1213,24 @@ public partial class MainWindow
             var now = JsonSerializer.Serialize(BoardState() with { Status = "" });
             report += $"restored the same: {was == now}\n" + (was == now ? "" : $"was {was}\nnow {now}\n");
             await Shoot("restored");
+        }
+        // Send and Reset on Video Generation: only with its own data folder, so no real setting or saved storyboard is touched
+        if (_board.Count > 1 && Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA") is { Length: > 0 })
+        {
+            _settings.VideoGen.Model = VideoGen.MiniMaxH3;
+            foreach (var s in _board.Skip(1).ToList())
+                BoardSetStill(s.Index, _board[0].Still);
+            string Locks() => $"prompt {(_vidPrompt.IsReadOnly ? "locked" : "open")}, duration {(((FrameworkElement)((FrameworkElement)_vidSeconds.Parent).Parent).IsEnabled ? "open" : "locked")}, " +
+                $"first frame {(_vidFirstZone.IsEnabled ? "open" : "locked")}, model {(_vidModel.IsEnabled ? "open" : "locked")}, split {(_vidSplit.IsEnabled ? "open" : "locked")}, planner {(_vidPlan.IsEnabled ? "open" : "locked")}";
+            report += $"send: {BoardSend(show: true)} | shots {SentStoryboard()?.Count ?? 0} | {Locks()}\n";
+            await Shoot("video", VideosView);
+            ReadVideoSettings(); // what Generate does first
+            _settings.VideoGen.Mode = "balanced";
+            VideoSettingsEdited();
+            report += $"after balanced look: shots {SentStoryboard()?.Count ?? 0}\n";
+            ResetVideoStoryboard();
+            report += $"reset: shots {SentStoryboard()?.Count ?? 0} | section {_vidBoard!.Visibility} | {Locks()}\n";
+            await Shoot("video-reset", VideosView);
         }
         File.WriteAllText(Path.Combine(folder, "report.txt"), report +
             string.Join("\n", _board.Select(s => $"--- shot {s.Index + 1} camera: {s.Camera} stale: {BoardStale(s)} still: {s.Still}\npicture: {s.Picture}")));

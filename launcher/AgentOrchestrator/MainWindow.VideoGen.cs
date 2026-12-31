@@ -404,6 +404,15 @@ public partial class MainWindow
         DockPanel.SetDock(promptHead, Dock.Top);
         var promptsSection = Section(new DockPanel { Children = { promptHead, promptBox } });
 
+        // The Storyboard tab's shots and stills for this prompt, above it (ShowVideoStoryboard): shown only while there are some
+        var reset = Small("Reset", "VideosBoardReset", () => { ResetVideoStoryboard(); return Task.CompletedTask; });
+        reset.ToolTip = "Takes the storyboard off this tab: clears the prompt and first frame and unlocks the settings. The Storyboard tab keeps its board.";
+        DockPanel.SetDock(reset, Dock.Right);
+        _vidBoardStills = new WrapPanel { Tag = "VideosBoardStills" };
+        _vidBoardNote = Muted("", 11.5);
+        _vidBoard = Section(new StackPanel { Children = { new DockPanel { Margin = new Thickness(0, 0, 0, 8), Children = { reset, Head("Storyboard", 0) } }, _vidBoardStills, _vidBoardNote } });
+        _vidBoard.Visibility = Visibility.Collapsed;
+
         // 3. FIRST FRAME: drop a picture on the box (or anywhere on the page), or click the box to browse; with a picture: its thumbnail,
         // Replace and ✕. Aspect is off while there is one: the picture keeps its own shape.
         void Browse()
@@ -755,7 +764,7 @@ public partial class MainWindow
 
         // the card: the sections scroll above the footer; the prompt takes the height they leave
         var content = new Grid();
-        var sections = new FrameworkElement[] { sourceSection, promptsSection, firstSection, shotSection, lookSection, optionsSection, advancedSection };
+        var sections = new FrameworkElement[] { sourceSection, _vidBoard, promptsSection, firstSection, shotSection, lookSection, optionsSection, advancedSection };
         for (var i = 0; i < sections.Length; i++)
         {
             content.RowDefinitions.Add(new RowDefinition { Height = sections[i] == promptsSection ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
@@ -916,7 +925,10 @@ public partial class MainWindow
             if (DroppedImage(e) is not { } path)
                 return;
             e.Handled = true;
-            SetFirstFrame(path);
+            if (!_vidFirstZone.IsEnabled)
+                Toast("Press Reset on the storyboard to change the first frame", "#F7C873");
+            else
+                SetFirstFrame(path);
         };
 
         ApplyVideoSettings(_settings.VideoGen);
@@ -937,6 +949,7 @@ public partial class MainWindow
             ShowKnobs();
             ShowVideoPlanner();
             _vidQualityShow?.Invoke();
+            ShowVideoStoryboard(); // also re-applies the lock over the switches set above
         };
         VideoChanged += ShowVideoState;
         ShowVideoState();
@@ -972,6 +985,7 @@ public partial class MainWindow
         _settings.VideoGen.FirstFrame = path;
         _settings.Save();
         _vidQualityShow?.Invoke();
+        ShowVideoStoryboard();
     }
 
     private void ApplyVideoSettings(VideoGenSettings s)

@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Video Generation shows a sent storyboard's stills, labelled by shot, and locks the settings that would drop it (prompt, duration, first frame, model and shots).
+- **Reset** on Video Generation takes the storyboard off the tab and unlocks them. The Storyboard tab keeps its board.
+
 ## 5e20a96 — 2026-12-31
 ### Desktop App
 - Basalt 0.12 support: the Uncensored switch uses Basalt 0.12's new adapter flag (0.12 removed the old control-vector flags). It needs Basalt 0.12 or newer.
