@@ -321,12 +321,13 @@ internal static class Strata
     }
 
     // `launch --status --output json`: the profiles of what launch runs (a start from here, dist/Strata.bat or Strata's app);
-    // null when the reply is not that (the call failed).
+    // null when the reply is not that (the call failed). Its first line only: Strata 0.1.99 also prints "<name>: ready at <url>"
+    // after the JSON for each one running.
     public static string[]? Running(string output)
     {
         try
         {
-            return JsonNode.Parse(output) is { } json && json["ok"]?.GetValueKind() == JsonValueKind.True && json["running"] is JsonArray running
+            return JsonNode.Parse(output.TrimStart().Split('\n')[0]) is { } json && json["ok"]?.GetValueKind() == JsonValueKind.True && json["running"] is JsonArray running
                 ? running.Select(r => (string?)r?["profile"]).OfType<string>().Where(p => p.Length > 0).ToArray() : null;
         }
         catch (Exception x) when (x is JsonException or InvalidOperationException) { return null; }
@@ -477,5 +478,7 @@ internal static class Strata
             && Preset(" Home ", presets) == "Home" && Preset("", """{"ok": true, "presets": []}""") is null && Preset("", "") is null, "the preset");
         Assert(Running("""{"schema_version": 1, "ok": true, "running": [{"name": "best-speed", "profile": "launch-best-speed", "state": "starting", "port": 8080, "url": "http://127.0.0.1:8080"}]}""")
             is ["launch-best-speed"] && Running("""{"ok": true, "running": []}""") is [] && Running("") is null && Running("""{"ok": false}""") is null, "the launch status");
+        Assert(Running("{\"ok\": true, \"running\": [{\"profile\": \"launch-glimmer-gsq-rco-iq3_xxs\", \"state\": \"ready\"}]}\r\nglimmer-gsq-rco-iq3_xxs: ready at http://127.0.0.1:8080\r\n")
+            is ["launch-glimmer-gsq-rco-iq3_xxs"], "the launch status with Strata's text line after the JSON");
     }
 }

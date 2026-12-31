@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 690e644 — 2026-12-31
+### Desktop App
+- Strata: a model picked in the Model row (such as Muse-Glimmer) no longer fails with "Strata stopped while starting" once it is ready.
+- Storyboard: paste an H3 video prompt in a chat with a first frame and ask for a storyboard. The chat plans the shots and paints a still for each camera cut; rendering the same prompt on the Video tab (MiniMax H3, Split shots) then uses those shots and stills.
+
 ## 033363d — 2026-12-31
 ### Desktop App
 - Strata: starting a model picked in the Model row (such as Muse-Glimmer) no longer fails with "The saved launch ... belongs to qwen3.8-flash-next"; each picked model keeps its own saved launch. Muse-Glimmer and DeepSeek never get the Qwen speed projection, even with Projection on.
