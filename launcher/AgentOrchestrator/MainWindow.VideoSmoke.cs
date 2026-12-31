@@ -445,16 +445,16 @@ public partial class MainWindow
             // Upscale to 1080p: this PC's finished video is upscaled in place; a failed upscale keeps the video as rendered
             _settings.VideoGen.OnTwos = false;
             _settings.VideoGen.Upscale = true;
-            var upscaled = new List<string>();
-            _videoUpscaleForSmoke = (src, output, ct) => { upscaled.Add(src); return File.WriteAllBytesAsync(output, [.. File.ReadAllBytes(src), 1, 0, 8, 0], ct); };
+            var upscales = new List<string>();
+            _videoUpscaleForSmoke = (src, output, ct) => { upscales.Add(src); return File.WriteAllBytesAsync(output, [.. File.ReadAllBytes(src), 1, 0, 8, 0], ct); };
             var big = await EnqueueVideo(new VideoJob("upscale", "", null, 5, 24, 19, "16:9", 1.0), false);
             await Idle();
-            _videoUpscaleForSmoke = (src, output, ct) => { upscaled.Add(src); throw new InvalidOperationException("no Vulkan"); };
+            _videoUpscaleForSmoke = (src, output, ct) => { upscales.Add(src); throw new InvalidOperationException("no Vulkan"); };
             var kept3 = await EnqueueVideo(new VideoJob("upscale fails", "", null, 5, 24, 21, "16:9", 1.0), false);
             await Idle();
-            if (upscaled.Count != 2 || upscaled[0] != big || !File.Exists(big) || !File.ReadAllBytes(big).TakeLast(4).SequenceEqual(new byte[] { 1, 0, 8, 0 }) || !File.Exists(kept3)
+            if (upscales.Count != 2 || upscales[0] != big || !File.Exists(big) || !File.ReadAllBytes(big).TakeLast(4).SequenceEqual(new byte[] { 1, 0, 8, 0 }) || !File.Exists(kept3)
                 || File.Exists(Path.ChangeExtension(big, ".1080p.mp4")) || File.Exists(Path.ChangeExtension(kept3, ".1080p.mp4")))
-                return Fail($"upscale: {upscaled.Count} upscales, big {File.Exists(big)}, kept {File.Exists(kept3)}");
+                return Fail($"upscale: {upscales.Count} upscales, big {File.Exists(big)}, kept {File.Exists(kept3)}");
             return true;
         }
         finally { _videoJoinForSmoke = null; _videoUpscaleForSmoke = null; _settings.VideoGen.OnTwos = false; _settings.VideoGen.Upscale = false; }
