@@ -214,14 +214,17 @@ public partial class MainWindow
             var one = job with { Prompt = shot.Prompt, Seconds = shot.Seconds, Seed = seed, FirstFrame = frame, Shots = null,
                 Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode, FrameStrength = s.FrameStrength, Compression = s.Compression };
             var still = last ? null : Path.Combine(work, $"shot{k + 1}-last.png");
-            var onStill = k > 0 && shot.Picture is { } picture && picture == frame; // a storyboard's still: the shot's first frame
+            var onStill = k > 0 && shot.Picture is { } picture && picture == frame; // a storyboard's still: the shot's first frame, or At seconds in
+            var at = onStill ? shot.At : 0;
+            if (at > 0)
+                one = one with { Prompt = VideoGen.PlaceStill(shot.Prompt, at, shot.Before) };
             SetVideoState((double)n / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · Queued…");
             // H3 with its reference build: each later shot overlaps the last, but a cut is drawn fresh with the last frame as <Picture 2>
             var prev = reference is not null && k > 0 && !shot.Cut ? files[k - 1] : null;
             var shotStart = Stopwatch.GetTimestamp();
             var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last,
                     uploadedReference: reference is null ? null : Path.GetFileName(reference), uploadedOverlap: prev is null ? null : Path.GetFileName(prev),
-                    overlapFrom: k > 0 ? VideoGen.H3ShotFrames(shots[k - 1].Seconds, k > 1 && !shots[k - 1].Cut) : 0, openOnImage: onStill),
+                    overlapFrom: k > 0 ? VideoGen.H3ShotFrames(shots[k - 1].Seconds, k > 1 && !shots[k - 1].Cut) : 0, openOnImage: onStill, stillAt: at),
                 frame, work, new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · {p.Step}")), ct,
                 log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still, reference: reference, overlapVideo: prev);
             Log($"Video time: shot {k + 1} of {shots.Count} rendered in {VideoTook(shotStart)} (the steps and loads in {ComfyRunner.LogPath})");

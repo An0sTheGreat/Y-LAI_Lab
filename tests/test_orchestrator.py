@@ -3137,6 +3137,32 @@ class ChatTests(unittest.TestCase):
         self.assertEqual((own["look"], [s["picture"] for s in own["shots"]]), ("mine", ["", "side view of the warrior"]))
         self.assertIn("He kneels.", changed["prompt"])
 
+    def test_storyboard_lands_a_later_still_partway_in_only_when_the_launcher_asks(self):
+        plan = json.loads(self.H3_PLAN)
+        asked = []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling):
+                system = messages[0]["content"]
+                asked.append(system)
+                if system.startswith("Write the video prompt"):
+                    return {"content": "Shot 1, wide: he stands."}
+                if system.startswith("You rewrite an image prompt"):
+                    return {"content": json.dumps({"prompt": "the strike", "at": 99, "before": "The Warrior stands far back."})}
+                return {"content": json.dumps(plan)}
+        request = {"idea": "a duel", "seconds": 10, "look": "mine"}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "shot_problem", lambda *a: ""):
+            old = orchestrator.storyboard_write({}, "planner", dict(request))
+            self.assertFalse([s for s in asked if "\"at\"" in s])
+            timed = orchestrator.storyboard_write({}, "planner", {**request, "timed_stills": True})
+        # an app that can't place stills gets the opening moment; a new one gets the time, clamped to leave a follow-through
+        self.assertEqual([(s["still_at"], s["before"]) for s in old["shots"]], [(0.0, ""), (0.0, "")])
+        self.assertEqual([(s["still_at"], s["before"]) for s in timed["shots"]], [(0.0, ""), (3.0, "<Subject 1> stands far back.")])
+        # the lines VideoGen.PlaceStill rewords
+        for line in ("<Picture 2> is the first frame of [Shot 1].",
+                     "<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.", orchestrator.H3_CUT_BOARD):
+            self.assertIn(line, timed["shots"][1]["prompt"])
+
     def test_storyboard_gives_a_second_camera_move_its_own_shot(self):
         twice = ("Shot 1, side view: the blast throws them apart, the camera whipping to the sorcerer crashing through a wall then snapping "
                  "to lock onto the warrior.")

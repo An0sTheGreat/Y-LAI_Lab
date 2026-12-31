@@ -4832,7 +4832,9 @@ H3_CUT_NOTE = ("\nA later shot may be a cut instead: give it \"cut\": true when 
                "\"cut to\", a close-up or a side view after a wide shot). A cut shot is drawn fresh from the cast's looks and the last shot's end "
                "frame as a reference, so its \"action\" begins with \"The camera cuts to\" and its new framing, and goes on from where the "
                "action stands at the cut, not from the last shot's framing. Every other shot has \"cut\": false and carries on as above.")
-H3_CUT_BOARD = "The shot begins from <Picture 2>; <Picture 1> only shows how <Subject 1> looks."  # no "cuts to": it cuts inside the clip
+# no "cuts to": it cuts inside the clip. The launcher rewords this and h3_shots' two "<Picture 2> ... first frame" lines when a
+# still lands partway into its shot (VideoGen.PlaceStill): change them there too
+H3_CUT_BOARD = "The shot begins from <Picture 2>; <Picture 1> only shows how <Subject 1> looks."
 H3_CARRY_ON = ("The shot continues seamlessly from where the previous shot ended: only how <Subject 1> looks comes from <Picture 1>, "
                "and the pose, place and framing carry on.")
 
@@ -5143,16 +5145,25 @@ def camera_moves_twice(actions: list[str]) -> str:
             return (f"shot {k} sends the camera to two places; give the second its own shot, starting with \"The camera cuts to\", and "
                     "keep the other words")
     return ""
-STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video: the instant the shot opens, "
-                    "before anything in the SHOT has happened. The video starts on this picture and plays the SHOT from it, so whoever is "
-                    "about to move is poised to, not already moving through it, and nothing has yet struck, collided, burst, broken or "
-                    "fallen. Order it like this: the opening trigger and style words as they are, then the framing and that opening moment "
+STORYBOARD_STILL_RULES = ("Order it like this: the opening trigger and style words as they are, then the framing and that moment "
                     "(where each person is, what each is doing at that instant, and exactly what touches what), then their looks, the "
                     "setting and the rest of the style. Keep the art style, lighting, "
                     "setting and the looks of every person in frame word for word, except a weapon they are not using in this shot: leave "
                     "that out. Leave out whoever and whatever is outside the frame: a close-up of a face, hand or foot has nothing else in "
                     "it. Describe only what is there, never what is not. One frozen picture, no motion, sounds or camera moves. Reply with "
-                    "JSON only: {\"camera\": \"the framing in 2 to 5 words\", \"prompt\": \"the whole image prompt\"}")
+                    "JSON only: ")
+STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video: the instant the shot opens, "
+                    "before anything in the SHOT has happened. The video starts on this picture and plays the SHOT from it, so whoever is "
+                    "about to move is poised to, not already moving through it, and nothing has yet struck, collided, burst, broken or "
+                    "fallen. " + STORYBOARD_STILL_RULES + "{\"camera\": \"the framing in 2 to 5 words\", \"prompt\": \"the whole image prompt\"}")
+# a launcher that can pin a still partway into its shot (request "timed_stills"): the still is the shot's best moment, not its first
+STORYBOARD_MOMENT = ("You rewrite an image prompt so it paints one moment of one shot of a video. The video reaches this picture at the "
+                     "time you give and carries on from it, so pick the moment that shows the shot best. A strike, clash, burst or "
+                     "landing: the instant of contact, 1 to 2 seconds in, leaving time to run up to it and follow through. A launch, a "
+                     "reaction, a spoken line or a quiet beat: the instant the shot opens (0), with whoever is about to move poised to. "
+                     + STORYBOARD_STILL_RULES + "{\"camera\": \"the framing in 2 to 5 words\", \"at\": seconds into the shot when the "
+                     "picture happens, 0 to LATEST, \"before\": \"when at is over 0, one sentence saying where everyone is and what they "
+                     "do as the shot opens; else empty\", \"prompt\": \"the whole image prompt\"}")
 STORYBOARD_CHANGE = (" The user asks for a change to this shot: apply it, and also give \"action\": the shot's action rewritten to match, "
                      "otherwise in the same words.")
 LORA_TAG = re.compile(r"\s*<lora:[^<>]*>", re.I)
@@ -5167,16 +5178,24 @@ def storyboard_model(config: dict[str, Any], role: str) -> Callable[[str, str], 
         model, [{"role": "system", "content": system}, {"role": "user", "content": user}], sampling)).strip()
 
 
-def storyboard_still(ask: Callable[[str, str], str], look: str, action: str, change: str = "") -> dict[str, str]:
-    """look rewritten for one shot: {"camera", "picture", "action"}. The look's <lora:> tags are kept as they are."""
+def storyboard_still(ask: Callable[[str, str], str], look: str, action: str, change: str = "", seconds: int = 0) -> dict[str, Any]:
+    """look rewritten for one shot: {"camera", "picture", "action", "still_at", "before"}. The look's <lora:> tags are kept as
+    they are. seconds: the shot's length, when its still may land partway in (still_at, seconds; before: how the shot opens)."""
     user = f"IMAGE PROMPT:\n{LORA_TAG.sub('', look)}\n\nSHOT:\n{action}" + f"\n\nCHANGE: {change}" * bool(change)
-    text = ask(STORYBOARD_STILL + STORYBOARD_CHANGE * bool(change), user)
+    latest = max(0, seconds - 2)  # room to follow through
+    system = STORYBOARD_MOMENT.replace("LATEST", str(latest)) if latest else STORYBOARD_STILL
+    text = ask(system + STORYBOARD_CHANGE * bool(change), user)
     reply = plan_json(text)
     picture = str(reply.get("prompt") or "").strip() or ("" if reply else text)
     if not picture:
         raise WorkflowError("the writer gave no image prompt")
+    try:
+        at = min(max(round(float(reply.get("at") or 0) * 2) / 2, 0.0), float(latest))
+    except (TypeError, ValueError, OverflowError):
+        at = 0.0
     return {"camera": str(reply.get("camera") or "").strip(), "action": str(reply.get("action") or "").strip() or action,
-            "picture": LORA_TAG.sub("", picture) + "".join(LORA_TAG.findall(look))}
+            "picture": LORA_TAG.sub("", picture) + "".join(LORA_TAG.findall(look)),
+            "still_at": at, "before": str(reply.get("before") or "").strip() if at else ""}
 
 
 def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -5221,13 +5240,18 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
     else:
         plan = {}
     out = []
+    main = next((str(c["name"]).strip() for c in plan.get("cast") or [] if isinstance(c, dict) and str(c.get("name") or "").strip()), "")
     for k, shot in enumerate(shots):
         action = str(items[k]["action"]) if plan else shot["prompt"]
         still = {"camera": "", "picture": ""}
         if k or not request.get("has_picture"):
             print(f"Storyboard: writing shot {k + 1} of {len(shots)}'s picture prompt", flush=True)
-            still = storyboard_still(ask, look, action)
+            # the video starts on shot 1's still; a later cut's still can land partway in (the launcher words the prompt for it)
+            still = storyboard_still(ask, look, action, seconds=int(shot["seconds"]) if k and plan and request.get("timed_stills") else 0)
+        before = still.get("before", "")
         out.append({**shot, "cut": k > 0, "camera": still["camera"], "action": action, "picture": still["picture"],
+                    "still_at": still.get("still_at", 0.0),
+                    "before": re.sub(re.escape(main), "<Subject 1>", before, flags=re.I) if main else before,
                     "summary": str(items[k].get("summary") or "") if plan else ""})
     return {"look": look, "video_prompt": video, "plan": plan, "shots": out}
 
@@ -5238,8 +5262,12 @@ def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]
     change = request["revise"]
     k, plan = int(change.get("index") or 0), change.get("plan") or {}
     still = storyboard_still(storyboard_model(config, role), str(change.get("look") or ""), str(change.get("action") or ""),
-                             str(change.get("change") or ""))
+                             str(change.get("change") or ""),
+                             int(change.get("seconds") or 0) if k and request.get("timed_stills") else 0)
     items = plan.get("shots") or []
+    cast = next((str(c["name"]).strip() for c in plan.get("cast") or [] if isinstance(c, dict) and str(c.get("name") or "").strip()), "")
+    if cast:
+        still["before"] = re.sub(re.escape(cast), "<Subject 1>", still["before"], flags=re.I)
     if 0 <= k < len(items):
         items[k]["action"] = still["action"]
         shots = h3_shots(json.dumps(plan), [{"seconds": 5} for _ in items], "reference", board=True)
