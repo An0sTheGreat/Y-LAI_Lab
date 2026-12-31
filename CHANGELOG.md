@@ -6,10 +6,13 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 1a72b1d — 2026-12-31
 ### Desktop App
 - Video Generation shows a sent storyboard's stills, labelled by shot, and locks the settings that would drop it (prompt, duration, first frame, model and shots).
 - **Reset** on Video Generation takes the storyboard off the tab and unlocks them. The Storyboard tab keeps its board.
+### Web App
+- Use your own picture for any shot: tap Use my picture under its still, or drop one on it.
+- Video Generation shows a storyboard sent from Storyboard: its stills by shot, with the prompt, length, first frame and the settings it needs locked until you tap Reset, as on the PC.
 
 ## 5e20a96 — 2026-12-31
 ### Desktop App
@@ -21,8 +24,6 @@ sections without the headings show as they are.
 - New **Storyboard** screen in the menu, just above Video Generation: the same board as the PC's Storyboard tab, so you can start it on one and carry on on the other. Write the shots, paint the stills, queue repaints, camera changes and rewrites, tap a still to see it full screen, then send it to Video Generation.
 - On an iPad on its side or a computer it shows the two halves with four shots a page; on a phone, one column with every shot.
 - Start from your own picture straight from the phone; the shape follows the picture.
-- Use your own picture for any shot: tap Use my picture under its still, or drop one on it.
-- Video Generation shows a storyboard sent from Storyboard: its stills by shot, with the prompt, length, first frame and the settings it needs locked until you tap Reset, as on the PC.
 - Model Settings for a worker that runs on the primary PC's shared model now reads and saves its load settings (reasoning budget, context length and the rest) on the primary PC. Before, a change made on the phone never reached it.
 
 ## f6ab94e — 2026-12-31
