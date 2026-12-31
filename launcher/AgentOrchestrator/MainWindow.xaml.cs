@@ -26,6 +26,7 @@ public partial class MainWindow : Window
 {
     // VOICE (the voice role, the chat model of calls) is always shown and runs on MAIN's model until it has its own (FollowsMain).
     private static readonly string[] Roles = ["planner", "partner", "implementer", "reviewer", "voice"];
+    internal static bool NoMediaSweep; // smokes and screenshots: no startup sweep of the videos folder (App sets it)
 
     private Process? _process;
     private string? _workflowRoot; // not readonly: --ui-smoke (WebAppSmoke) points it at a stand-in engine
@@ -69,6 +70,12 @@ public partial class MainWindow : Window
             _settings.Save();
         };
         InitializeComponent();
+        MediaFiles.Permanent = () => _settings.DeletePermanently;
+        if (!NoMediaSweep) // once per start, off the UI thread: the gallery's leftover shots and unused first frames
+        {
+            var keep = MediaFiles.Kept(_settings.VideoGen.FirstFrame, _videoQueue);
+            _ = Task.Run(() => MediaFiles.Sweep(VideoGen.VideosFolder, keep));
+        }
         // Chatterbox voices ("cb:" + Name) resolve against the library; a read whose Chatterbox voice could not read says so once
         VoiceChoice.Library = () => _settings.ChatterboxVoices;
         SpeechPlayer.FellBack += note => Dispatcher.BeginInvoke(() => Toast(note, "#F7C873"));

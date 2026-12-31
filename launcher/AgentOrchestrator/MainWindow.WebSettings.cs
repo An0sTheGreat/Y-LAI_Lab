@@ -25,7 +25,7 @@ public partial class MainWindow
             startWithWindows = StartsWithWindows(), notifyWhenDone = _settings.NotifyWhenDone, linkOpen = _settings.LinkOpen,
             followTabs = _settings.FollowTabs is >= 3 and <= 10 ? _settings.FollowTabs : 11, computerUse = _settings.ComputerUse,
             computerApps = _settings.ComputerApps, stats = StatsSummary.Text, phoneApp = new { on = _settings.WebAppOn, address = WebAppAddress ?? "" },
-            projects = _settings.Projects,
+            projects = _settings.Projects, deleteTo = _settings.DeletePermanently ? "permanent" : "recycle",
         },
         appearance = new
         {
@@ -85,6 +85,7 @@ public partial class MainWindow
             case "notifyWhenDone": return Press(NotifyToggle);
             case "projects": return Press(ProjectsToggle); // SetProjects: the sidebar and the open project's controls follow
             case "linkOpen": return Choose(["", "app", "default"], t => SelectTagged(LinkOpenBox, t));
+            case "deleteTo": return Choose(["recycle", "permanent"], t => SelectTagged(DeleteToBox, t));
             case "followTabs":
                 if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var tabs) || tabs is < 3 or > 11)
                     return Bad();
@@ -171,6 +172,14 @@ public partial class MainWindow
             return Fail($"projects: {pr.Body}");
         if ((await Set("projects", projects ? "false" : "true")).Status != 200 || _settings.Projects == projects) // back as it was: the Code smoke needs its projects
             return Fail("projects: not set back");
+        var permanent = !_settings.DeletePermanently;
+        string To(bool p) => p ? "permanent" : "recycle";
+        var d = await Set("deleteTo", $"\"{To(permanent)}\"");
+        if (d.Status != 200 || d.Body?["settings"]?["general"]?["deleteTo"]?.ToString() != To(permanent) || AppSettings.Load().DeletePermanently != permanent ||
+            (DeleteToBox.SelectedItem as ComboBoxItem)?.Tag as string != To(permanent))
+            return Fail($"deleteTo: {d.Body}");
+        if ((await Set("deleteTo", $"\"{To(!permanent)}\"")).Status != 200 || _settings.DeletePermanently == permanent || (await Set("deleteTo", "true")).Status != 400)
+            return Fail("deleteTo: not set back, or a bad value taken");
         var e = await Set("emoji", "\"more\"");
         if (e.Status != 200 || e.Body?["settings"]?["appearance"]?["emoji"]?.ToString() != "more" ||
             AppSettings.Load().Emoji != "more" || (EmojiBox.SelectedItem as ComboBoxItem)?.Tag as string != "more")

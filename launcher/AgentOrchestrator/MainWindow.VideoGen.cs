@@ -1348,16 +1348,13 @@ public partial class MainWindow
                 });
             Item("Delete", () =>
             {
-                if (SidebarAsk("Delete video", $"Delete {Path.GetFileName(path)} for good? It isn't moved to the Recycle Bin.", "Delete") is null)
+                if (SidebarAsk("Delete video", _settings.DeletePermanently ? $"Delete {Path.GetFileName(path)} for good? It isn't moved to the Recycle Bin."
+                        : $"Delete {Path.GetFileName(path)}? It goes to the Recycle Bin.", "Delete") is null)
                     return;
                 if (string.Equals(path, _vidShown, StringComparison.OrdinalIgnoreCase))
                     ShowVideo(null);
-                try
-                {
-                    foreach (var file in new[] { path, Path.ChangeExtension(path, ".json") }.Where(File.Exists))
-                        File.Delete(file);
-                }
-                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Toast($"Couldn't delete it: {x.Message}", "#FF667A"); }
+                if (!MediaFiles.DeleteVideo(path, MediaFiles.Kept(_settings.VideoGen.FirstFrame, _videoQueue)))
+                    Toast("Couldn't delete all of it (in use?)", "#FF667A");
                 RefreshVideoGallery();
             });
             thumb.ContextMenu = menu;

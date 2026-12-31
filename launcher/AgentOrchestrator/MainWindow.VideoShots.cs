@@ -230,6 +230,8 @@ public partial class MainWindow
         File.WriteAllText(Path.Combine(work, "shots.json"), new JsonArray([.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt })])
             .ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         Directory.Move(work, Path.Combine(home, name + "-shots"));
+        if (next.OutFolder is null) // another PC's temp folder: the share code deletes it whole
+            MediaFiles.KeepOnlyPlan(Path.Combine(home, name + "-shots")); // the clips and stills go; the plan stays for a regenerate
         return mp4;
     }
 

@@ -170,16 +170,24 @@ internal sealed class ConversationStore
     }
 
     // The files under `folder` that conversation `id`'s messages show and no other conversation does: a deleted chat's own
-    // screenshots (MainWindow.Sidebar.cs DeleteChatNow). A path that can't be read as one is skipped.
+    // media (MediaFiles.ChatMedia). Its own: its Images and its replies' video lines (VideoGen.ResultVideo); another's also counts
+    // the pictures its text links (Markdown.LocalPicture). A path that can't be read as one is skipped.
     public List<string> FilesOnlyIn(string id, string folder)
     {
         if (Get(id) is not { } conv)
             return [];
         var root = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
         bool Under(string p) { try { return Path.GetFullPath(p).StartsWith(root, StringComparison.OrdinalIgnoreCase); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; } }
-        var others = _conversations.Where(kv => kv.Key != id).SelectMany(kv => kv.Value.Messages).SelectMany(m => m.Images ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return conv.Messages.SelectMany(m => m.Images ?? []).Where(p => Under(p) && !others.Contains(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        static IEnumerable<string> Videos(LauncherLogic.ChatMessage m) => m.Content.Split('\n').Select(l => VideoGen.ResultVideo(l.Trim())).OfType<string>();
+        static IEnumerable<string> Linked(LauncherLogic.ChatMessage m) =>
+            LinkedPicture.Matches(m.Content).Select(x => Markdown.LocalPicture(x.Groups[1].Value)).OfType<string>();
+        var others = _conversations.Where(kv => kv.Key != id).SelectMany(kv => kv.Value.Messages)
+            .SelectMany(m => (m.Images ?? []).Concat(Videos(m)).Concat(Linked(m))).Select(Full).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return conv.Messages.SelectMany(m => (m.Images ?? []).Concat(Videos(m))).Where(p => Under(p) && !others.Contains(Full(p))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    private static readonly Regex LinkedPicture = new(@"!\[[^\]]*\]\((<[^>]+>|[^)]+?)(?:\s+""[^""]*"")?\)"); // Markdown's ![alt](url)
+    private static string Full(string p) { try { return Path.GetFullPath(p); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return p; } }
 
     // Within its list, past chats of the other archived state (so a visible chat swaps with its visible neighbour).
     public bool MoveUp(string id) => Move(id, -1);

@@ -662,7 +662,8 @@ public partial class MainWindow
             Toast("Stop its reply or run first", "#F7C873");
             return;
         }
-        if (SidebarAsk("Delete chat", $"Delete \"{entry.Title}\"? This can't be undone.", "Delete") is null)
+        if (SidebarAsk("Delete chat", $"Delete \"{entry.Title}\"? This can't be undone. " +
+            (_settings.DeletePermanently ? "The pictures and videos only it shows go too, for good." : "The pictures and videos only it shows go to the Recycle Bin."), "Delete") is null)
             return;
         DeleteChatNow(entry.Id);
     }
@@ -678,11 +679,10 @@ public partial class MainWindow
         }
         if (_chatConv?.Id == id)
             ClearChatConversation();
-        var shots = _store.FilesOnlyIn(id, Path.Combine(AppSettings.DataRoot, "screenshots")); // its browser screenshots go with it; generated pictures stay
+        var media = MediaFiles.ChatMedia(_store, id, AppSettings.DataRoot); // its screenshots, pictures and videos no other chat shows go with it
         StoreChange(() => _store.Delete(id));
         if (_store.Get(id) is null)
-            foreach (var shot in shots)
-                try { File.Delete(shot); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // in use: left behind
+            MediaFiles.DeleteChatMedia(media, MediaFiles.Kept(_settings.VideoGen.FirstFrame, _videoQueue)); // in use: left behind
         if (AppSettings.Unified && wasOpen) // the test build: a fresh chat, not the folder's PROJECT.md prompts
             NewSidebarChat();
     }

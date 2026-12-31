@@ -2248,6 +2248,17 @@
                         <TextBlock Text="New Project, the Projects section and the project controls (PROJECT.md, Start project). Off: just Chat and Code; your projects are kept and come back when it is on."
                                    TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
+                        <!-- Deleted files (MediaFiles.cs, MainWindow.Notify.cs DeleteTo_Changed): how the app's own video and picture deletes go -->
+                        <TextBlock Text="Deleted files" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
+                        <DockPanel Margin="0,14,0,0">
+                            <ComboBox x:Name="DeleteToBox" DockPanel.Dock="Right" Width="170" SelectionChanged="DeleteTo_Changed" AutomationProperties.Name="Deleted files go to">
+                                <ComboBoxItem Content="Recycle Bin" Tag="recycle" /><ComboBoxItem Content="Delete permanently" Tag="permanent" />
+                            </ComboBox>
+                            <TextBlock Text="Deleted files go to" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Text="Where the videos and pictures you delete in the app go. Delete permanently overwrites pictures first, so they can't be recovered."
+                                   TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Links (MainWindow.Browser.cs OpenLink): where a link in a reply opens; asked on the first click -->
                         <TextBlock Text="Links" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
                         <DockPanel Margin="0,14,0,0">

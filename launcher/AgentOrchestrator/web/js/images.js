@@ -3,7 +3,7 @@
 // tests them); the DOM part loads only in a page.
 import { api, apiUrl } from './api.js';
 import { h } from './h.js';
-import { longPress, aspectOptions, flipRatio, tookText } from './util.js';
+import { longPress, aspectOptions, flipRatio, tookText, deleteText } from './util.js';
 
 /* ---------- pure ---------- */
 export const SOURCES = [['local', 'This PC'], ['shared', 'Primary PC'], ['remote', 'OpenRouter']];
@@ -63,7 +63,7 @@ export const pollDelay = busy => busy ? 1000 : 5000;
 
 /* ---------- the screen ---------- */
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, confirmSheet, pinned } = await import('./main.js');
+  const { registerScreen, fail, toast, confirmSheet, deletesForGood, pinned } = await import('./main.js');
   const { openViewer, viewerRemove, closeViewer } = await import('./viewer.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-images'), form = $('#imgform'), card = $('#imgstage'), shot = card.querySelector('.pcard-img');
@@ -239,8 +239,8 @@ if (typeof document !== 'undefined') {
     view.querySelector('.vbody').scrollTop = form.scrollTop = 0;
   }
 
-  function askDelete(path) {
-    confirmSheet('Delete picture', `Delete this picture from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
+  async function askDelete(path) {
+    confirmSheet('Delete picture', deleteText('picture', $('[data-pc-name]').textContent, await deletesForGood()), async () => {
       try { await api.post('/api/picture/delete', { path }); } catch (err) { fail(err); return; }
       const i = pictures.findIndex(p => p.path === path);
       if (i >= 0) { viewerRemove(pictures[i].path); pictures.splice(i, 1); }

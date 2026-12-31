@@ -32,7 +32,7 @@ test('normalize: followTabs 0 or 11+ is Unlimited (11), others kept to 3..10; mi
 
 test('every writable key of the contract has exactly one row, on the page of its section, holding the GET value', () => {
   const keys = ['general', 'appearance', 'models', 'agents', 'plugins'].flatMap(p => writable(p).map(r => r.key));
-  assert.deepEqual(keys.sort(), ['accent', 'centerChat', 'codeEngine', 'computerUse', 'contextPercent', 'emoji', 'followTabs', 'fullAccess',
+  assert.deepEqual(keys.sort(), ['accent', 'centerChat', 'codeEngine', 'computerUse', 'contextPercent', 'deleteTo', 'emoji', 'followTabs', 'fullAccess',
     'keepLoaded', 'linkOpen', 'multiModel', 'notifyWhenDone', 'ponytail', 'projects', 'readingSize', 'sandboxNetwork', 'share.on',
     'startWithWindows', 'suggestNext', 'theme', 'workflow'].sort());
   assert.equal(byKey('general', 'linkOpen').value, 'app');
@@ -47,6 +47,8 @@ test('every writable key of the contract has exactly one row, on the page of its
 test("choices offer the desktop's stored values", () => {
   const values = (page, key) => byKey(page, key).options.map(o => o[0]);
   assert.deepEqual(values('general', 'linkOpen'), ['', 'app', 'default']);
+  assert.deepEqual(values('general', 'deleteTo'), ['recycle', 'permanent']);
+  assert.equal(byKey('general', 'deleteTo').value, 'recycle'); // an older PC that sends none: the Recycle Bin, its default
   assert.deepEqual(values('appearance', 'readingSize'), ['compact', 'comfortable', 'large']);
   assert.deepEqual(values('appearance', 'emoji'), ['none', 'less', 'standard', 'more']);
   assert.deepEqual(values('appearance', 'theme'), ['Flat', 'Graphite']);

@@ -6,6 +6,16 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 7c7bdc8 — 2026-12-31
+### Desktop App
+- New **Deleted files go to** setting in General: Recycle Bin (the default) or Delete permanently, which overwrites pictures first so they can't be recovered. Every delete below follows it.
+- After a split video is joined, its shot clips and last frames are deleted; only the small shot plan stays, so the same prompt can reuse it.
+- Deleting a video also deletes its shots folder and its first frame, unless another video or a queued one still uses that frame.
+- Deleting a chat also deletes the pictures and videos only that chat used; anything another chat shows stays.
+- ComfyUI's own working folders are emptied each time the app starts its ComfyUI (Comfy Desktop's folders are never touched), and leftover shots folders and unused first frames are cleared once at startup.
+### Web App
+- The Deleted files go to setting is on the Settings page, and the delete confirmations say whether files go to the Recycle Bin or are gone for good.
+
 ## 5db1c2b — 2026-12-31
 ### Desktop App
 - Video Generation: a new **Upscale to 1080p** option sharpens each finished video with Real-ESRGAN's anime model. The setup window installs the upscaler (about 45 MB); if an upscale fails, the video is kept as rendered.
