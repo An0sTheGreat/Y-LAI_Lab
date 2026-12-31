@@ -115,7 +115,7 @@ internal static class VideoSetup
     // Real-ESRGAN's portable Vulkan build with its anime video models (the Upscale to 1080p option), pinned.
     public const string UpscalerUrl = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
     public const long UpscalerSize = 45474481;
-    public const string UpscalerSha256 = ""; // ponytail: GitHub publishes no digest for this 2022 asset; size + pinned HTTPS URL only, pin the hash once it's been downloaded
+    public const string UpscalerSha256 = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d"; // measured: GitHub publishes no digest for this asset
 
     public static string? UpscalerExe(string? root = null) =>
         Directory.Exists(root ??= VideoGen.UpscalerRoot) ? Directory.EnumerateFiles(root, "realesrgan-ncnn-vulkan.exe", SearchOption.AllDirectories).FirstOrDefault() : null;
