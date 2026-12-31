@@ -6,8 +6,9 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 5e20a96 — 2026-12-31
 ### Desktop App
+- Basalt 0.12 support: the Uncensored switch uses Basalt 0.12's new adapter flag (0.12 removed the old control-vector flags). It needs Basalt 0.12 or newer.
 - Storyboard is saved as you work and comes back after a restart. Jobs still waiting in the queue are not kept.
 - Drop your own picture onto a shot's thumbnail to use it as that shot's still.
 - Storyboard's writer now puts the framing and the action first in each still's prompt, so the pictures follow the shot more closely.
