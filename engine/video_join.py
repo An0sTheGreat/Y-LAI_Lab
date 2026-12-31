@@ -4,7 +4,7 @@ Usage: <python with PyAV> video_join.py [--twos] [--overlap N] <out.mp4> <fps> <
 
 Each shot after the first starts on the previous shot's last frame, so its first video frame and the matching 1/fps s of
 its sound are dropped. The sound crossfades for 40 ms at each join. --overlap N: each later shot opens by re-rendering the
-previous shot's last N frames (MiniMax H3's overlapping shots): those N frames are dropped, and the sound crossfades across
+previous shot's last N frames (MiniMax H3's overlapping shots): those N frames are dropped (N1,N2,...: one per later shot, 0 a cut), and the sound crossfades across
 all of them, the previous shot's music fading into the same music carried on. --twos: anime timing "on 2s", every other frame of the
 result held for two frames (12 drawings a second in a 24 fps file), the frame count and the sound unchanged; one shot is
 just retimed. Run with the video engine's Python: ComfyUI ships PyAV.
@@ -43,8 +43,10 @@ def _rate(shots: list[str]) -> int | None:
     return None
 
 
-def join(out: str, fps: int, shots: list[str], twos: bool = False, overlap: int = 1) -> None:
+def join(out: str, fps: int, shots: list[str], twos: bool = False, overlap: int | list[int] = 1) -> None:
+    """overlap: the frames each later shot repeats, or a list of them, one per later shot (0: a cut, nothing repeated)."""
     rate = _rate(shots)
+    overlaps = overlap if isinstance(overlap, list) else [overlap] * max(0, len(shots) - 1)
     with av.open(out, "w") as target:
         video = target.add_stream("libx264", rate=fps, options={"crf": "18"})
         video.pix_fmt = "yuv420p"
@@ -53,10 +55,11 @@ def join(out: str, fps: int, shots: list[str], twos: bool = False, overlap: int 
         index = 0
         held = None  # on 2s: the frame shown again at the next odd index
         sound = np.zeros((2, 0), np.float32)
-        drop = round(rate * overlap / fps) if rate else 0
-        fade = (min(round(rate * CROSSFADE_S), drop) if overlap == 1 else drop) if rate else 0
         for k, path in enumerate(shots):
             frames = 0
+            overlap = overlaps[k - 1] if k else 0
+            drop = round(rate * overlap / fps) if rate else 0
+            fade = (min(round(rate * CROSSFADE_S), drop) if overlap == 1 else drop) if rate else 0
             with av.open(path) as f:
                 for n, frame in enumerate(f.decode(video=0)):
                     frames += 1
@@ -79,8 +82,9 @@ def join(out: str, fps: int, shots: list[str], twos: bool = False, overlap: int 
                     sound = pcm
                 else:  # overlap `fade` samples and drop the rest of the repeated frame's sound
                     pcm = pcm[:, drop - fade:]
-                    ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
-                    sound[:, sound.shape[1] - fade:] = sound[:, sound.shape[1] - fade:] * (1 - ramp) + pcm[:, :fade] * ramp
+                    if fade:
+                        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+                        sound[:, sound.shape[1] - fade:] = sound[:, sound.shape[1] - fade:] * (1 - ramp) + pcm[:, :fade] * ramp
                     sound = np.concatenate([sound, pcm[:, fade:]], axis=1)
         for packet in video.encode():
             target.mux(packet)
@@ -100,7 +104,7 @@ if __name__ == "__main__":
         args = sys.argv[1:]
         twos = args[:1] == ["--twos"]
         args = args[1:] if twos else args
-        overlap = int(args[1]) if args[:1] == ["--overlap"] else 1
+        overlap = [int(x) for x in args[1].split(",")] if args[:1] == ["--overlap"] and "," in args[1] else int(args[1]) if args[:1] == ["--overlap"] else 1
         args = args[2:] if args[:1] == ["--overlap"] else args
         join(args[0], int(args[1]), args[2:], twos, overlap)
     except Exception as error:  # the launcher shows the line

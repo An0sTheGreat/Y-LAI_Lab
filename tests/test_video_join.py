@@ -71,6 +71,14 @@ class VideoJoinTests(unittest.TestCase):
         self.assertEqual(frames, 78)
         self.assertAlmostEqual(audio, 78 / 24, delta=0.05)
 
+    def test_join_a_cut_shot_keeps_all_its_frames(self):
+        # a cut shot (H3's, drawn fresh) repeats nothing: 0 frames dropped there, the overlap still dropped at the other join
+        out = self.dir / "out.mp4"
+        self.join(str(out), 24, [str(clip(self.dir / f"{n}.mp4", 50)) for n in "abc"], overlap=[0, 22])
+        frames, audio = probe(out)
+        self.assertEqual(frames, 128)
+        self.assertAlmostEqual(audio, 128 / 24, delta=0.05)
+
     def test_join_handles_missing_audio(self):
         out = self.dir / "out.mp4"
         self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 25, audio=False)), str(clip(self.dir / "b.mp4", 25))])

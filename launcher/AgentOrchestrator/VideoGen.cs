@@ -58,7 +58,8 @@ internal sealed record VideoJob(string Prompt, string Negative, string? FirstFra
     string Encoder = "", string Mode = "", string Sent = ""); // Encoder: a text encoder's file name, "" = the model's recommended one; Mode: MiniMax H3's LoRA and steps
 // (H3Steps); Sent: a one-shot H3 video's prompt as the planner rewrote it into H3's own format (sent in Prompt's place; the sidecar keeps both)
 // One shot of a split video (MainWindow.VideoShots.cs): its length and its own prompt.
-internal sealed record VideoShot(int Seconds, string Prompt);
+// Cut: H3's reference build draws the shot fresh, the last shot's end frame only a reference (<Picture 2>), instead of overlapping it
+internal sealed record VideoShot(int Seconds, string Prompt, bool Cut = false);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
 internal sealed record VideoModelFile(string Name, string Folder, long Size, string Repo = VideoGen.ModelRepo, string Revision = VideoGen.ModelRevision, string RepoDir = "");
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
@@ -242,6 +243,8 @@ internal static class VideoGen
     // H3's overlapping shots: the previous shot's last 22 frames (0.9 s, a clip length H3 takes: 17k + 5) open the next, which renders 17
     // frames longer to stay on the grid (so each later shot ends up 5 frames, 0.2 s, shorter than its seconds).
     public const int H3OverlapFrames = 22, H3OverlapExtra = 17;
+    // The frames the joiner drops at each join: 1 (a chained shot starts on the last frame), H3's overlap, or 0 at a cut (nothing repeated).
+    public static int[] JoinOverlaps(IReadOnlyList<VideoShot> shots, bool h3Refs) => [.. shots.Skip(1).Select(s => !h3Refs ? 1 : s.Cut ? 0 : H3OverlapFrames)];
     public static int H3ShotFrames(int seconds, bool overlap) => H3Frames(Math.Clamp(seconds, MinSeconds, MaxSeconds)) + (overlap ? H3OverlapExtra : 0);
 
     // H3's frame count for a length: 24 fps, snapped up to the model's 17k + 5 grid (its template's expression).
@@ -517,7 +520,7 @@ internal static class VideoGen
                 if (JsonNode.Parse(File.ReadAllText(side.FullName)) is not JsonObject o || (string?)o["prompt"] != prompt || (string?)o["shots"] is not { } rel)
                     continue;
                 var shots = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, rel)))!.AsArray()
-                    .Select(s => new VideoShot((int)s!["seconds"]!, (string)s["prompt"]!)).ToList();
+                    .Select(s => new VideoShot((int)s!["seconds"]!, (string)s["prompt"]!, s["cut"]?.GetValue<bool>() == true)).ToList();
                 if (shots.Count > 1 && shots.Sum(s => s.Seconds) == seconds && shots.All(s => s.Seconds >= shotMin))
                     return shots;
             }
@@ -665,6 +668,8 @@ internal static class VideoGen
         Check(Linked(h3c) && !h3c.ContainsKey("h3:guide") && h3ci["ref_images.ref_image_1"]!.ToJsonString() == """["413:409",0]""" && h3ci["first_frame"] is null
             && h3c["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:i2v",0]""" && (string)h3c["398:376"]!["inputs"]!["value"]! == RefPrompt + PoseLine + ContinuePrompt + "a fox",
             "fill: MiniMax H3, a later shot: the last frame as <Picture 2>, not pinned");
+        Check(JoinOverlaps([new(5, "a"), new(5, "b", Cut: true), new(5, "c")], true).SequenceEqual([0, H3OverlapFrames]) && JoinOverlaps([new(5, "a"), new(5, "b", Cut: true)], false).SequenceEqual([1]),
+            "join: a cut drops nothing, an overlapping shot its overlap, a chained shot its first frame");
         var h3f = FillWorkflow(t, new("subject_definitions:\n<Subject 1> is a fox", "", "f.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "f.png", "p", uploadedReference: "r.png");
         var h3s = FillWorkflow(t, new("a fox", "", "f.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3, Sent: "For the target video, a fox"), "f.png", "p");
         Check((string)h3f["398:376"]!["inputs"]!["value"]! == "subject_definitions:\n<Subject 1> is a fox" && (string)h3s["398:376"]!["inputs"]!["value"]! == "For the target video, a fox",

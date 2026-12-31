@@ -4780,6 +4780,14 @@ def plan_json(text: str) -> dict[str, Any]:
 
 H3_FIRST_FRAME = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n"
 H3_FROM_PICTURE = "The shot begins from <Picture 1>, preserving its subjects, composition and lighting."
+# a cut shot on the reference build: drawn fresh, the last shot's end frame only a reference (<Picture 2>), so a new camera angle can happen
+H3_CUT = ("The camera cuts to a new framing: <Picture 1> shows how <Subject 1> looks, and <Picture 2> shows the scene a moment before the cut "
+          "(the setting, the light and where everyone is), never its framing.")
+# split on H3's reference build: a later shot may be a cut, drawn fresh instead of opening on the last shot's frames (h3_shots)
+H3_CUT_NOTE = ("\nA later shot may be a cut instead: give it \"cut\": true when the original asks for a new camera setup there (a \"Clip\", a "
+               "\"cut to\", a close-up or a side view after a wide shot). A cut shot is drawn fresh from the cast's looks and the last shot's end "
+               "frame as a reference, so its \"action\" begins with \"The camera cuts to\" and its new framing, and goes on from where the "
+               "action stands at the cut, not from the last shot's framing. Every other shot has \"cut\": false and carries on as above.")
 H3_CARRY_ON = ("The shot continues seamlessly from where the previous shot ended: only how <Subject 1> looks comes from <Picture 1>, "
                "and the pose, place and framing carry on.")
 
@@ -4806,13 +4814,15 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
     for k, (shot, i) in enumerate(zip(shots, items)):
         action, sound, summary = (str(i.get(key) or "").strip() for key in ("action", "sound", "summary"))
         tail = f"\n\noverall_soundscape: {sound}" * bool(sound) + f"\n\nnon_diegetic_music: {music}" * bool(music)
+        cut = mode == "reference" and k > 0 and (i.get("cut") is True or action.lower().startswith("the camera cuts to"))
         if mode == "reference" and main:
             label = lambda s: re.sub(re.escape(main), "<Subject 1>", re.sub(longer, "<Subject 1>", s, flags=re.I), flags=re.I)
             here = main.lower() in seen(i)
             others = [cast[n] for n in seen(i) if n != main.lower()]
-            body = " ".join(p for p in ([] if k == 0 else [H3_CARRY_ON]) + ([label(cast[main.lower()])] if here else []) + others + [label(action)] if p)
+            body = " ".join(p for p in ([] if k == 0 else [H3_CUT if cut else H3_CARRY_ON]) + ([label(cast[main.lower()])] if here else []) + others + [label(action)] if p)
             prompt = (f"subject_definitions:\n<Subject 1> is {main} in <Picture 1>: {str(first.get('look') or '').strip().rstrip('.')}."
                       + "\n<Picture 1> is the first frame of [Shot 1]." * (k == 0)
+                      + "\n<Picture 2> is the last moment of the previous shot: where things stand, not the framing." * cut
                       + f"\n\nsummary:\n[{'keyframe completion + ' if k == 0 else ''}reference generation] {label(summary)}"
                       + "\n\nretention_analysis:\n" + ("<Subject 1> (appears in [Shot 1]): fully_preserved - the face, hair, build and clothes of <Subject 1> are retained."
                                                        if here else "<Subject 1> (out of frame): weak_reference - only the style and setting of <Picture 1> carry over.")
@@ -4822,7 +4832,7 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
             start = mode == "first frame" or k > 0
             body = " ".join(p for p in [look] + [H3_FROM_PICTURE] * start + [cast[n] for n in seen(i)] + [action] if p)
             prompt = H3_FIRST_FRAME * start + f"integrated_multimodal_description: [Shot 1] {body}" + tail
-        out.append({**shot, "prompt": prompt})
+        out.append({**shot, "prompt": prompt} | ({"cut": True} if cut else {}))
     return out
 
 
@@ -4983,7 +4993,7 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
     if seconds < SPLIT_NEVER_UNDER and not single:
         return one
     system = SPLIT_PROMPT if shot_min == SHOT_MIN else SPLIT_PROMPT.replace("3 to 6 whole seconds each (4 to 6 preferred)", f"{shot_min} to {SHOT_MAX} whole seconds each")
-    system = LTX_PROMPT if h3 == "ltx" else system + H3_CLIP_NOTE * single
+    system = LTX_PROMPT if h3 == "ltx" else system + H3_CLIP_NOTE * single + H3_CUT_NOTE * (h3 == "reference" and not single)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
     events, EVENTS = EVENTS, False
     try:

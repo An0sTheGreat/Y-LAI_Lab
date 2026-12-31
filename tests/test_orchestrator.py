@@ -3325,6 +3325,30 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("a rugged warrior", later["prompt"].split("detailed_description:")[1])  # only what is in frame
         self.assertNotIn("non_diegetic_music", first["prompt"])  # no music named: the model's own choice
 
+    def test_h3_split_cut_shot_starts_fresh_with_the_last_frame_as_picture_2(self):
+        # the 20:16 render: a "cut" to a side view and a boot close-up never came, as each shot opened on the last one's frames. A cut shot
+        # (the plan's "cut", or an action opening "The camera cuts to") gets the last frame as <Picture 2>, a reference only, and isn't chained
+        plan = json.loads(self.H3_PLAN)
+        plan["shots"][1] |= {"cut": True, "in_view": ["the warrior"], "action": "Low close shot on the warrior's boot as it digs into the stone."}
+        plan["shots"].append({"seconds": 5, "in_view": ["the warrior"], "summary": "He runs.", "action": "The camera cuts to a side view as the warrior runs.", "sound": "Rain."})
+        plan["shots"].append({"seconds": 5, "in_view": ["the warrior"], "summary": "He keeps running.", "action": "He keeps running toward the hills.", "sound": "Rain."})
+        shots = self._plan(json.dumps(plan), 20, 24, 5, h3="reference")
+        self.assertEqual([s.get("cut", False) for s in shots], [False, True, True, False])
+        for cut in shots[1:3]:
+            self.assertIn("<Picture 2> is the last moment of the previous shot", cut["prompt"])
+            self.assertIn("The camera cuts to a new framing", cut["prompt"])
+            self.assertNotIn("continues seamlessly", cut["prompt"])
+        self.assertIn("continues seamlessly from where the previous shot ended", shots[3]["prompt"])
+        self.assertNotIn("<Picture 2>", shots[3]["prompt"])
+        # the planner is told it may cut, and how
+        asked = []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): asked.append(messages[0]["content"]); return {"content": json.dumps(plan)}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            orchestrator.split_video_prompt({}, "planner", "orig", 20, 24, 5, h3="reference")
+        self.assertIn('"cut": true', asked[0])
+
     def test_h3_one_shot_uses_the_first_frame_format(self):
         # a single shot is planned too: the first-frame build's instruction line and three fields
         one = json.dumps({"look": "Live-action, cinematic.", "music": "A slow cello.", "cast": [], "shots": [{"seconds": 10, "in_view": [], "summary": "A woman reads.",

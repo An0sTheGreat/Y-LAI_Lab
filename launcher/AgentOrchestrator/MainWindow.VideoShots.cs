@@ -171,7 +171,7 @@ public partial class MainWindow
         if (!owner.TryGetProperty("shots", out var sh) || sh.ValueKind != JsonValueKind.Array)
             return null;
         List<VideoShot> shots = [.. sh.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("seconds", out var xs) && xs.ValueKind == JsonValueKind.Number && xs.TryGetInt32(out _))
-            .Select(x => new VideoShot(x.GetProperty("seconds").GetInt32(), Str(x, "prompt"))).Where(x => x.Prompt.Length > 0)];
+            .Select(x => new VideoShot(x.GetProperty("seconds").GetInt32(), Str(x, "prompt"), x.TryGetProperty("cut", out var c) && c.ValueKind == JsonValueKind.True)).Where(x => x.Prompt.Length > 0)];
         if (shots.Count > 1)
             shots = [.. shots.Select(x => x with { Seconds = Math.Clamp(x.Seconds, VideoGen.ShotMin, VideoGen.ShotMax) })];
         return shots.Count >= least ? shots : null;
@@ -196,11 +196,12 @@ public partial class MainWindow
                 Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode, FrameStrength = s.FrameStrength, Compression = s.Compression };
             var still = last ? null : Path.Combine(work, $"shot{k + 1}-last.png");
             SetVideoState((double)n / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · Queued…");
-            var prev = reference is not null && k > 0 ? files[k - 1] : null; // H3 with its reference build: each later shot overlaps the last
+            // H3 with its reference build: each later shot overlaps the last, but a cut is drawn fresh with the last frame as <Picture 2>
+            var prev = reference is not null && k > 0 && !shot.Cut ? files[k - 1] : null;
             var shotStart = Stopwatch.GetTimestamp();
             var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last,
                     uploadedReference: reference is null ? null : Path.GetFileName(reference), uploadedOverlap: prev is null ? null : Path.GetFileName(prev),
-                    overlapFrom: k > 0 ? VideoGen.H3ShotFrames(shots[k - 1].Seconds, k > 1) : 0),
+                    overlapFrom: k > 0 ? VideoGen.H3ShotFrames(shots[k - 1].Seconds, k > 1 && !shots[k - 1].Cut) : 0),
                 frame, work, new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · {p.Step}")), ct,
                 log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still, reference: reference, overlapVideo: prev);
             Log($"Video time: shot {k + 1} of {shots.Count} rendered in {VideoTook(shotStart)} (the steps and loads in {ComfyRunner.LogPath})");
@@ -214,7 +215,7 @@ public partial class MainWindow
         SetVideoState(99, "Joining the shots…");
         var joinStart = Stopwatch.GetTimestamp();
         var joined = Path.Combine(work, "joined.mp4");
-        try { await JoinShotsAsync(joined, job.Fps, files, s.OnTwos, ct, reference is null ? 1 : VideoGen.H3OverlapFrames); }
+        try { await JoinShotsAsync(joined, job.Fps, files, s.OnTwos, ct, VideoGen.JoinOverlaps(shots, reference is not null)); }
         catch (Exception x) when (x is not OperationCanceledException and not ComfyException) { throw new ComfyException("Couldn't join the shots: " + x.Message); }
         Log($"Video time: shots joined in {VideoTook(joinStart)}");
         var whole = job with { Seed = seed, Shots = null };
@@ -227,7 +228,7 @@ public partial class MainWindow
         side["shots"] = name + "-shots/shots.json";
         File.WriteAllText(sidecar, side.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         File.Delete(joined);
-        File.WriteAllText(Path.Combine(work, "shots.json"), new JsonArray([.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt })])
+        File.WriteAllText(Path.Combine(work, "shots.json"), new JsonArray([.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt, ["cut"] = x.Cut })])
             .ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         Directory.Move(work, Path.Combine(home, name + "-shots"));
         if (next.OutFolder is null) // another PC's temp folder: the share code deletes it whole
@@ -352,8 +353,8 @@ public partial class MainWindow
     }
 
     // engine\video_join.py [--twos] <out> <fps> <shots…> with the video engine's Python, hidden; a Cancel kills it.
-    // overlap: frames each later shot repeats of the one before (1: its last frame; H3's overlapping shots more), dropped by the joiner.
-    private async Task JoinShotsAsync(string output, int fps, IReadOnlyList<string> shots, bool twos, CancellationToken ct, int overlap = 1)
+    // overlaps: the frames each later shot repeats of the one before (VideoGen.JoinOverlaps: 1 its last frame, H3's overlap, 0 a cut), dropped by the joiner.
+    private async Task JoinShotsAsync(string output, int fps, IReadOnlyList<string> shots, bool twos, CancellationToken ct, int[]? overlaps = null)
     {
         if (_videoJoinForSmoke is { } fake)
         {
@@ -363,7 +364,7 @@ public partial class MainWindow
         var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
         var script = LauncherLogic.EngineFile(LauncherLogic.FindWorkflowRoot() ?? throw new ComfyException("The app's engine folder wasn't found."), "video_join.py");
         var psi = new ProcessStartInfo(engine.Python) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
-        foreach (var a in new[] { script }.Concat(twos ? ["--twos"] : []).Concat(overlap > 1 ? ["--overlap", overlap.ToString()] : []).Concat([output, fps.ToString()]).Concat(shots))
+        foreach (var a in new[] { script }.Concat(twos ? ["--twos"] : []).Concat(overlaps is { } o && o.Any(x => x != 1) ? ["--overlap", string.Join(",", o)] : []).Concat([output, fps.ToString()]).Concat(shots))
             psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new ComfyException("Couldn't start the video engine's Python.");
         var error = p.StandardError.ReadToEndAsync(CancellationToken.None);
