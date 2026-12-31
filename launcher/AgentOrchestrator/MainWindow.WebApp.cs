@@ -440,7 +440,7 @@ public partial class MainWindow
             ("POST", "/api/profile") => await Dispatcher.InvokeAsync(() => WebProfileSet(WebBody(body))),
             ("POST", "/api/profile/picture") => await Dispatcher.InvokeAsync(() => WebProfilePictureSet(contentType, body)),
             ("POST", "/api/picture/delete") => WebPicturePath(WebField(WebBody(body), "path"), ["images"]) is { } picture && File.Exists(picture)
-                ? await Dispatcher.InvokeAsync(() => { ShredPictures([picture]); return File.Exists(picture) ? (409, (object)new { error = "Couldn't delete it (in use on the PC?)" }) : (200, (object)new { ok = true }); }) : WebNotFound,
+                ? await Dispatcher.InvokeAsync(() => { DeletePictures([picture]); return File.Exists(picture) ? (409, (object)new { error = "Couldn't delete it (in use on the PC?)" }) : (200, (object)new { ok = true }); }) : WebNotFound,
             ("GET", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposer(await WebSharedImageModels(), query.GetValueOrDefault("id"))),
             ("POST", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposerSet(WebBody(body), await WebSharedImageModels())),
             ("GET", "/api/images") => await await Dispatcher.InvokeAsync(async () => await WebImages(await WebSharedImageModels())),

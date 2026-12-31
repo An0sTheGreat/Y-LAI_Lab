@@ -246,13 +246,10 @@ public partial class MainWindow
             return WebNotFound;
         if (string.Equals(full, _vidShown, StringComparison.OrdinalIgnoreCase) && _vidPlayer is not null)
             ShowVideo(null);
-        try
-        {
-            foreach (var file in new[] { full, Path.ChangeExtension(full, ".json") }.Where(File.Exists))
-                File.Delete(file);
-        }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (409, new { error = "Couldn't delete it: " + x.Message }); }
+        var gone = MediaFiles.DeleteVideo(full, _settings.VideoGen.FirstFrame);
         RefreshVideoGallery();
+        if (!gone)
+            return (409, new { error = "Couldn't delete all of it (in use on the PC?)" });
         return (200, new { ok = true });
     }
 

@@ -708,14 +708,17 @@ public partial class MainWindow
         _imgGalleryHead = Muted("", 11);
         DockPanel.SetDock(_imgGalleryHead, Dock.Right);
         var deleteAll = new Button { Content = "Delete all", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(10, 2, 10, 2), FontSize = 11,
-            Margin = new Thickness(0, 0, 10, 0), Tag = "ImagesDeleteAll", ToolTip = "Overwrite and delete every picture in the gallery" };
+            Margin = new Thickness(0, 0, 10, 0), Tag = "ImagesDeleteAll", ToolTip = "Delete every picture in the gallery" };
         DockPanel.SetDock(deleteAll, Dock.Right);
         deleteAll.Click += (_, _) =>
         {
             var all = Directory.Exists(ImageGen.ImagesFolder) ? Directory.GetFiles(ImageGen.ImagesFolder, "*.png") : [];
-            if (all.Length == 0 || SidebarAsk("Delete all pictures", $"Delete all {all.Length} picture{(all.Length == 1 ? "" : "s")} for good? They are overwritten, not moved to the Recycle Bin, so they can't be brought back.", "Delete all") is null)
+            var pictures = $"all {all.Length} picture{(all.Length == 1 ? "" : "s")}";
+            if (all.Length == 0 || SidebarAsk("Delete all pictures", _settings.DeletePermanently
+                    ? $"Delete {pictures} for good? They are overwritten, not moved to the Recycle Bin, so they can't be brought back."
+                    : $"Delete {pictures}? They go to the Recycle Bin.", "Delete all") is null)
                 return;
-            ShredPictures(all);
+            DeletePictures(all);
         };
         // one row of thumbnails, always in view; the wheel scrolls it sideways
         var galleryScroll = new ScrollViewer
@@ -1577,9 +1580,11 @@ public partial class MainWindow
             Item("Copy image", () => { if (LoadPicture(path) is { } picture) Clipboard.SetImage(picture); });
             Item("Delete", () =>
             {
-                if (SidebarAsk("Delete picture", $"Delete {Path.GetFileName(path)} for good? It is overwritten, not moved to the Recycle Bin, so it can't be brought back.", "Delete") is null)
+                if (SidebarAsk("Delete picture", _settings.DeletePermanently
+                        ? $"Delete {Path.GetFileName(path)} for good? It is overwritten, not moved to the Recycle Bin, so it can't be brought back."
+                        : $"Delete {Path.GetFileName(path)}? It goes to the Recycle Bin.", "Delete") is null)
                     return;
-                ShredPictures([path]);
+                DeletePictures([path]);
             });
             thumb.ContextMenu = menu;
             _imgGallery.Children.Add(thumb);
@@ -1591,8 +1596,9 @@ public partial class MainWindow
         ? new DirectoryInfo(ImageGen.ImagesFolder).GetFiles("*.png").OrderByDescending(f => f.LastWriteTimeUtc).Take(200).Select(f => f.FullName).ToList()
         : [];
 
-    // Overwrites and deletes pictures and their settings files (ImageGen.Shred); the stage lets go of a deleted one first.
-    private void ShredPictures(IEnumerable<string> pictures)
+    // Deletes pictures and their settings files as the setting says (MediaFiles.Delete: the Recycle Bin, or overwritten by
+    // ImageGen.Shred); the stage lets go of a deleted one first.
+    private void DeletePictures(IEnumerable<string> pictures)
     {
         var failed = 0;
         foreach (var picture in pictures)
@@ -1600,8 +1606,11 @@ public partial class MainWindow
             if (string.Equals(picture, _imgResultPath, StringComparison.OrdinalIgnoreCase))
                 ShowOnStage(null);
             foreach (var file in new[] { picture, Path.ChangeExtension(picture, ".json") }.Where(File.Exists))
-                try { ImageGen.Shred(file); }
-                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { failed++; Log($"Images: couldn't delete {file}: {x.Message}"); }
+                if (!MediaFiles.Delete(file, picture: true))
+                {
+                    failed++;
+                    Log($"Images: couldn't delete {file}");
+                }
         }
         if (failed > 0)
             Toast($"{failed} file{(failed == 1 ? "" : "s")} couldn't be deleted (in use?)", "#FF667A");

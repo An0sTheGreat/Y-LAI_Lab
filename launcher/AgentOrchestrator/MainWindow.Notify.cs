@@ -14,11 +14,21 @@ public partial class MainWindow
     {
         NotifyToggle.IsChecked = _settings.NotifyWhenDone;
         ProjectsToggle.IsChecked = _settings.Projects; // General's other switch (MainWindow.Sidebar.cs Projects_Click)
+        SelectTagged(DeleteToBox, _settings.DeletePermanently ? "permanent" : "recycle");
     }
 
     private void Notify_Click(object sender, RoutedEventArgs e)
     {
         _settings.NotifyWhenDone = NotifyToggle.IsChecked == true;
+        _settings.Save();
+    }
+
+    // General's "Deleted files go to" (MediaFiles.Delete reads it)
+    private void DeleteTo_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (DeleteToBox.SelectedItem is not System.Windows.Controls.ComboBoxItem { Tag: string to } || (to == "permanent") == _settings.DeletePermanently)
+            return;
+        _settings.DeletePermanently = to == "permanent";
         _settings.Save();
     }
 
