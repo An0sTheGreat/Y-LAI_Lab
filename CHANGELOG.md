@@ -6,6 +6,13 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 5db1c2b — 2026-12-31
+### Desktop App
+- Video Generation: a new **Upscale to 1080p** option sharpens each finished video with Real-ESRGAN's anime model. The setup window installs the upscaler (about 45 MB); if an upscale fails, the video is kept as rendered.
+- In a one-clip MiniMax H3 video, each shot now gets the time its spoken lines need, taken from the quieter shots, so a line isn't cut off by the next shot.
+### Web App
+- The Videos page has the Upscale to 1080p switch too.
+
 ## 7caa946 — 2026-12-30
 ### Engine
 - In a one-clip MiniMax H3 video, the planner times each shot by what it holds (its spoken lines and actions) instead of splitting the length evenly. Seconds your prompt gives a clip are kept when its lines fit; otherwise that clip gets longer, so a line isn't cut off by the next shot.
