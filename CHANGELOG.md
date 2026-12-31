@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 5537045 — 2026-12-31
+### Desktop App
+- Storyboard: the stills now show each cut's own camera angle (they were painted over the first frame, so they all looked alike), and the chat no longer stops with "Cannot reach 127.0.0.1:8080" while the chat model reloads after the pictures. You no longer need to attach a first frame to the chat.
+- The chat's Img/Video Gen menu explains how to use a storyboard.
+- Split videos: a plan whose shot lengths can't add up is asked for again instead of quietly becoming one shot.
+
 ## 690e644 — 2026-12-31
 ### Desktop App
 - Strata: a model picked in the Model row (such as Muse-Glimmer) no longer fails with "Strata stopped while starting" once it is ready.
