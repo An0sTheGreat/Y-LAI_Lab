@@ -3361,6 +3361,20 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("a rugged warrior", later["prompt"].split("detailed_description:")[1])  # only what is in frame
         self.assertNotIn("non_diegetic_music", first["prompt"])  # no music named: the model's own choice
 
+    def test_h3_plan_whose_timing_cant_add_up_is_asked_again_not_kept_as_one_shot(self):
+        # the storyboard's first try: five 5 s shots for 20 s can't add up, which was taken for "the planner kept it one shot"
+        plan = json.loads(self.H3_PLAN)
+        good = json.dumps({**plan, "shots": [dict(plan["shots"][k % 2], seconds=5) for k in range(4)]})
+        bad = json.dumps({**plan, "shots": [dict(plan["shots"][k % 2], seconds=4) for k in range(5)]})
+        replies, asked = [bad, good], []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): asked.append(messages[-1]["content"]); return {"content": replies.pop(0)}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "shot_problem", lambda *a: ""):
+            shots = orchestrator.split_video_prompt({}, "planner", "orig", 20, 24, 5, h3="reference")
+        self.assertEqual(len(shots), 4)
+        self.assertIn("2 to 4 shots of 5 to 6 s adding up to 20 s", asked[1])
+
     def test_h3_split_cut_shot_starts_fresh_with_the_last_frame_as_picture_2(self):
         # the 20:16 render: a "cut" to a side view and a boot close-up never came, as each shot opened on the last one's frames. A cut shot
         # (the plan's "cut", or an action opening "The camera cuts to") gets the last frame as <Picture 2>, a reference only, and isn't chained

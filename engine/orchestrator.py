@@ -5012,10 +5012,11 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
             clip = h3_clip(text, seconds, "first frame" if h3 == "reference" else h3)
             return [{"seconds": seconds, "prompt": clip}] if clip else one
         shots = parse_shots(text, prompt, seconds, shot_min, single)
-        if h3 and not single and len(shots) == 1 and len(parse_shots(text, prompt, seconds, shot_min, True)) == 1 and plan_json(text).get("shots"):
+        if h3 and not single and len(shots) == 1 and len(plan_json(text).get("shots") or []) == 1:
             single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same
         check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text)) if len(shots) > 1
-                         else "the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration" if seconds >= 10 and not single else "")
+                         else f"the plan wasn't a usable JSON array of 2 to {min(SHOTS_MAX, seconds // shot_min)} shots of {shot_min} to {SHOT_MAX} s adding up to "
+                              f"{seconds} s" if seconds >= 10 and not single else "")
         tries = 0
         while (problem := check()) and tries < PLAN_TRIES:  # asked again, told what was wrong (the sentences, so it knows what to change)
             tries += 1
