@@ -28,7 +28,7 @@ public partial class MainWindow
             shots = b.Shots.Select(x => new
             {
                 index = x.Index, seconds = x.Seconds, camera = x.Camera, cameras = x.Cameras, picture = x.Prompt, action = x.Action, summary = x.Summary,
-                own = x.Own, stale = x.Stale, state = x.State, still = File.Exists(x.Still) ? WebBoardFileUrl($"still?i={x.Index}&", x.Still) : null,
+                own = x.Own, stale = x.Stale, state = x.State, at = x.At, still = File.Exists(x.Still) ? WebBoardFileUrl($"still?i={x.Index}&", x.Still) : null,
             }),
         });
     }
@@ -88,6 +88,7 @@ public partial class MainWindow
                     WebOptional(body, "aspect"), WebOptional(body, "resolution")));
             case "look": return WebBoardDid(BoardSetLook(WebField(body, "text")));
             case "edit": return WebBoardDid(BoardEditShot(index, WebField(body, "prompt")));
+            case "at": return WebBoardDid(BoardSetAt(index, body.ValueKind == JsonValueKind.Object && body.TryGetProperty("at", out var at) && at.ValueKind == JsonValueKind.Number ? at.GetDouble() : -1));
             case "enqueue": return WebBoardDid(BoardEnqueue(index, WebField(body, "kind"), WebField(body, "text")));
             case "write": return WebBoardDid(BoardWrite());
             case "paint": return WebBoardDid(BoardPaintAll());
@@ -204,6 +205,10 @@ public partial class MainWindow
             (await Send("/api/storyboard/enqueue", """{"index":1,"kind":"nope"}""")).Status != 400 ||
             (await Send("/api/storyboard/enqueue", """{"index":1,"kind":"camera","text":"Underwater"}""")).Status != 400 || (await Send("/api/storyboard/still?i=1")).Status != 404)
             return Fail("send unpainted, an unknown shot or change, an unpainted still");
+        var when = await Send("/api/storyboard/at", """{"index":1,"at":1.5}""");
+        if (when.Body?["board"]?["shots"]?[1]?["at"]?.GetValue<double>() != 1.5 || _board[1].At != 1.5 || (await Send("/api/storyboard/at", """{"index":1,"at":9}""")).Status != 400 ||
+            (await Send("/api/storyboard/at", """{"index":0,"at":1}""")).Status != 400 || (await Send("/api/storyboard/at", """{"index":7,"at":1}""")).Status != 404)
+            return Fail($"picture at: {when.Status} {when.Body}");
         var own = await Send("/api/storyboard/still", $$"""{"index":1,"data":"data:image/png;base64,{{wide}}"}""");
         if (own.Status != 200 || own.Body?["board"]?["shots"]?[1]?["still"] is null || (await Send("/api/storyboard/still", """{"index":1,"data":"bad!"}""")).Status != 400 ||
             (await Send("/api/storyboard/still", $$"""{"index":9,"data":"data:image/png;base64,{{wide}}"}""")).Status != 404)

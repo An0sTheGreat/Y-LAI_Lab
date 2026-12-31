@@ -1004,6 +1004,18 @@ public partial class MainWindow
         return null;
     }
 
+    // The shot's "Picture at" list picked from the phone; its own handler keeps it.
+    internal string? BoardSetAt(int index, double at)
+    {
+        if (BoardShotAt(index, out var s) is { } error)
+            return error;
+        var pick = at * 2;
+        if (s.AtBox is null || pick != Math.Floor(pick) || pick < 0 || pick >= s.AtBox.Items.Count)
+            return "That shot's picture can't happen then";
+        s.AtBox.SelectedIndex = (int)pick;
+        return null;
+    }
+
     internal string? BoardSetLook(string text)
     {
         EnsureBoard();

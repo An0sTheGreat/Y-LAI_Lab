@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { ratio, pageOf, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
+import { ratio, pageOf, stillTimes, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
 
 test('the lists the page starts with, before the PC answers; a shape as a ratio', () => {
   assert.equal(ratio('4:3'), 4 / 3);
   assert.equal(ratio('nope'), 16 / 9);
   assert.deepEqual([ASPECTS, RESOLUTIONS, LENGTHS], [['16:9', '4:3', '3:2', '21:9', '1:1', '3:4', '2:3', '9:16'], ['480p', '720p', '1080p', '1440p', '4K'], [30, 25, 20, 15, 10]]);
+});
+
+test('when a still can happen: the start, then half seconds to a second before the end', () => {
+  assert.deepEqual(stillTimes(3), [[0, 'Start'], [0.5, '0.5 s'], [1, '1 s'], [1.5, '1.5 s'], [2, '2 s']]);
 });
 
 test('four cards a page, arrows only with more than four; a phone shows them all', () => {

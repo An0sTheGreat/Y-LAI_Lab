@@ -18,6 +18,9 @@ export function pageOf(count, at, per = 4) {
   return { at: page, pages, from, to, label: `Shots ${from + 1}-${to} of ${count}` };
 }
 
+// When a shot's still happens, as the PC's "Picture at" list: its start, then every half second to a second before its end.
+export const stillTimes = seconds => Array.from({ length: Math.max(0, seconds - 1) * 2 + 1 }, (_, i) => [i / 2, i ? `${i / 2} s` : 'Start']);
+
 // The status line while the queue runs; '' leaves the PC's own status.
 export function queueLine(queue) {
   const run = queue?.running, n = queue?.waiting?.length || 0;
@@ -112,7 +115,7 @@ if (typeof document !== 'undefined') {
     $('#sbshots').replaceChildren(...cards.slice(p.from, p.to).map(c => c.el));
   }
 
-  // A shot's card: its still (tap: full screen), state and action; Shot n, Camera, its picture prompt, Ask for a change, Rewrite, Repaint.
+  // A shot's card: its still (tap: full screen), Picture at, state and action; Shot n, Camera, its picture prompt, Ask for a change, Rewrite, Repaint.
   // A picture file sent as a data: URL to a route (picture: the one the video starts on; still: a shot's own).
   const sendPicture = (action, file, extra = {}) => {
     if (!file || !/^image\//.test(file.type)) { if (file) toast('That isn\'t a picture'); return; }
@@ -129,6 +132,10 @@ if (typeof document !== 'undefined') {
     c.file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true,
       onchange: e => { const f = e.target.files[0]; e.target.value = ''; sendPicture('still', f, { index: c.index }); } });
     c.mine = h('button', { type: 'button', class: 'chip sbmine', onclick: () => c.file.click() }, 'Use my picture');
+    c.at = h('select', { 'aria-label': `Shot ${s.index + 1}: when its picture happens`,
+      onchange: () => post('at', { index: c.index, at: Number(c.at.value) }).catch(report) });
+    c.when = h('label', { class: 'sbwhen', title: 'When this picture happens in the shot. Start: the shot opens on it. Later: the video moves into it.' },
+      h('span', { class: 'muted' }, 'Picture at'), c.at);
     c.state = h('div', { class: 'sbstate' });
     c.act = h('div', { class: 'sbact' });
     c.head = h('b', {});
@@ -147,7 +154,7 @@ if (typeof document !== 'undefined') {
     c.own = h('p', { class: 'muted', hidden: true }, 'Your picture: the video starts on it.');
     c.edit = h('div', { class: 'sbedit' }, c.text, h('div', { class: 'sbask' }, c.ask, h('button', { type: 'button', class: 'chip', onclick: change }, 'Rewrite'), c.repaint));
     c.el = h('div', { class: 'card sbshot' },
-      h('div', { class: 'sbleft' }, c.frame, c.state, c.act, h('div', { class: 'sbminerow' }, c.mine, c.file)),
+      h('div', { class: 'sbleft' }, c.frame, c.state, c.act, h('div', { class: 'sbminerow' }, c.mine, c.file, c.when)),
       h('div', { class: 'sbright' }, h('div', { class: 'sbhead' }, c.head, h('span', { class: 'muted' }, 'Camera'), c.cam), c.own, c.edit));
     return c;
   }
@@ -161,6 +168,9 @@ if (typeof document !== 'undefined') {
     if (c.cam.dataset.list !== cams.join('|')) { options(c.cam, cams.map(x => [x, x]), s.camera); c.cam.dataset.list = cams.join('|'); }
     if (document.activeElement !== c.cam) c.cam.value = s.camera || '';
     setText(c.text, s.picture, 'shot' + c.index);
+    c.when.hidden = s.index === 0; // shot 1's picture is the video's start
+    if (c.at.dataset.seconds !== String(s.seconds)) { options(c.at, stillTimes(s.seconds), s.at || 0); c.at.dataset.seconds = s.seconds; }
+    if (document.activeElement !== c.at) c.at.value = String(s.at || 0);
     c.own.hidden = !s.own;
     c.cam.hidden = c.edit.hidden = !!s.own;
     c.cam.previousSibling.hidden = !!s.own;
