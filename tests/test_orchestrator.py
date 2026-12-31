@@ -3401,8 +3401,10 @@ class ChatTests(unittest.TestCase):
     def test_h3_storyboard_cut_shot_opens_on_its_picture(self):
         # a storyboard (the chat's storyboard tool): each cut shot gets a picture of its opening framing, which <Picture 2> then is
         plan = json.loads(self.H3_PLAN)
-        plan["shots"][1] |= {"cut": True, "in_view": ["the warrior"], "action": "The camera cuts to a low close shot on the warrior's boot. It digs in."}
+        plan["shots"][1] |= {"cut": True, "in_view": ["the warrior", "the sphere"], "action": "The camera cuts to a low close shot on the warrior's boot. It digs in."}
         cut = self._plan(json.dumps(plan), 10, 24, 5, h3="reference", board=True)[1]
+        self.assertNotIn("lightning", cut["picture"])  # seen later in the shot, not in the opening framing: the still would paint it
+        self.assertIn("lightning", cut["prompt"])
         self.assertIn("<Picture 2> is how this shot opens", cut["prompt"])
         self.assertNotIn("never its framing", cut["prompt"])
         self.assertTrue(cut["picture"].startswith("The camera cuts to a low close shot on the warrior's boot."))

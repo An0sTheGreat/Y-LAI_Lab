@@ -4837,7 +4837,9 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = Fa
             body = " ".join(p for p in [look] + [H3_FROM_PICTURE] * start + [cast[n] for n in seen(i)] + [action] if p)
             prompt = H3_FIRST_FRAME * start + f"integrated_multimodal_description: [Shot 1] {body}" + tail
         framing = re.split(r"(?<=[.!?])\s+", action, maxsplit=1)[0]
-        out.append({**shot, "prompt": prompt} | ({"cut": True, "picture": " ".join(p for p in [framing, *(cast[n] for n in seen(i)), look] if p)} if cut else {}))
+        # the still describes who its framing names (all in view when it names none, "both men"): a boot close-up given both looks paints both men
+        named = [n for n in seen(i) if re.search(rf"\b{re.escape(n)}\b", framing, re.I) or (n == main.lower() and re.search(longer, framing, re.I))]
+        out.append({**shot, "prompt": prompt} | ({"cut": True, "picture": " ".join(p for p in [framing, *(cast[n] for n in named or seen(i)), look] if p)} if cut else {}))
     return out
 
 
