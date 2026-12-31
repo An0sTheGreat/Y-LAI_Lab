@@ -248,6 +248,7 @@ if (typeof document !== 'undefined') {
       h('div', { class: 'rowline' },
         h('small', {}, [p.seconds ? `${p.seconds} s` : '', p.fps ? `${p.fps} fps` : '', p.seed != null ? `seed ${p.seed}` : ''].filter(Boolean).join(' · ')),
         h('a', { class: 'iconbtn sm', href: apiUrl(p.url + '&download=1'), download: '', 'aria-label': 'Download video', title: 'Download' }, icon('download', 'ic sm')),
+        ...(/-1080p\.mp4$/i.test(p.path) ? [] : [h('button', { class: 'iconbtn sm', 'aria-label': 'Upscale to 1080p', title: 'Upscale to 1080p', onclick: () => upscale(p.path) }, '⤢')]),
         h('button', { class: 'iconbtn sm', 'aria-label': 'Delete video', onclick: () => askDelete(p.path) }, '✕')));
   }
 
@@ -275,6 +276,11 @@ if (typeof document !== 'undefined') {
         clip, h('span', { class: 'vidplay' }, '▶'), ...(tookText(p.took) ? [h('span', { class: 'gentime' }, tookText(p.took))] : []));
     }));
     drawMain();
+  }
+
+  async function upscale(path) { // a "-1080p" copy beside it; the gallery shows it when the PC is done
+    try { await api.post('/api/videos/upscale', { path }); } catch (err) { fail(err); return; }
+    toast('Upscaling to 1080p on the PC…');
   }
 
   async function askDelete(path) {

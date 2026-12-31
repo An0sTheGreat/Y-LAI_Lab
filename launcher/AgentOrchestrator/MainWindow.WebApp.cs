@@ -460,6 +460,7 @@ public partial class MainWindow
             ("POST", "/api/videos/unqueue") => await Dispatcher.InvokeAsync(() => WebVideosUnqueue(WebBody(body))),
             ("POST", "/api/videos/setup") => await Dispatcher.InvokeAsync(() => WebVideosSetup(WebBody(body))),
             ("POST", "/api/videos/delete") => await Dispatcher.InvokeAsync(() => WebVideosDelete(WebBody(body))),
+            ("POST", "/api/videos/upscale") => await Dispatcher.InvokeAsync(() => WebVideosUpscale(WebBody(body))),
             ("GET", _) when path.StartsWith(one) => await Dispatcher.InvokeAsync(() => WebConversation(path[one.Length..])),
             ("GET", "/api/file") => WebFile(query.GetValueOrDefault("path"), int.TryParse(query.GetValueOrDefault("w"), out var fileWidth) ? fileWidth : 0),
             ("GET", "/api/settings") => (200, await Dispatcher.InvokeAsync(WebSettings)),

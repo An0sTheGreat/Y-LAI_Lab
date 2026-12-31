@@ -243,6 +243,66 @@ public partial class MainWindow
         SetVideoState(99, "Upscaling to 1080p…");
         try
         {
+            await RunUpscalerAsync(mp4, temp, ct);
+            File.Move(temp, mp4, overwrite: true);
+        }
+        catch (Exception x) when (x is not OperationCanceledException) { Log("Video: the upscale to 1080p failed, keeping the video as rendered: " + x.Message); }
+        finally
+        {
+            try { File.Delete(temp); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    internal string? _vidUpscaling; // the gallery video being upscaled (UpscaleCopyAsync)
+    private static string UpscaledName(string mp4) => Path.Combine(Path.GetDirectoryName(mp4)!, Path.GetFileNameWithoutExtension(mp4) + "-1080p.mp4");
+
+    // Why the gallery's Upscale can't start for this video now; null: it can. upscaler: the reason is a missing upscaler.
+    private (string Why, bool Upscaler)? UpscaleBlocked(string mp4)
+    {
+        if (VideoBusy || _vidUpscaling is not null)
+            return ("Wait for the video that's rendering or upscaling to finish.", false);
+        if (Path.GetFileNameWithoutExtension(mp4).EndsWith("-1080p", StringComparison.OrdinalIgnoreCase) || File.Exists(UpscaledName(mp4)))
+            return ("This video is already upscaled.", false);
+        if (_videoUpscaleForSmoke is null && VideoSetup.UpscalerExe() is null)
+            return ("The upscaler isn't installed: turn on Upscale to 1080p on the Video tab and download it from the setup card.", true);
+        return null;
+    }
+
+    // The gallery's Upscale: "<name>-1080p.mp4" with a copy of the sidecar, beside the video (the original is kept). The caller checked
+    // UpscaleBlocked. ponytail: no Cancel, and a render queued meanwhile shares the GPU with it (Real-ESRGAN is small); a queue gate if that bites.
+    private async Task UpscaleCopyAsync(string mp4)
+    {
+        var output = UpscaledName(mp4);
+        var temp = Path.ChangeExtension(output, ".part.mp4");
+        _vidUpscaling = mp4;
+        SetVideoState(0, $"Upscaling {Path.GetFileName(mp4)} to 1080p…");
+        try
+        {
+            await RunUpscalerAsync(mp4, temp, CancellationToken.None);
+            File.Move(temp, output);
+            var sidecar = Path.ChangeExtension(mp4, ".json");
+            if (File.Exists(sidecar))
+                File.Copy(sidecar, Path.ChangeExtension(output, ".json"));
+            SetVideoState(100, "Upscaled to 1080p");
+            Toast("Upscaled: " + Path.GetFileName(output));
+        }
+        catch (Exception x)
+        {
+            Log("Video: the upscale to 1080p failed: " + x.Message);
+            SetVideoState(0, "Upscale failed: " + x.Message);
+            Toast("The upscale failed (see the log)", "#FF667A");
+        }
+        finally
+        {
+            _vidUpscaling = null;
+            try { File.Delete(temp); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            RefreshVideoGallery();
+        }
+    }
+
+    // engine\video_upscale.py with the video engine's Python and Real-ESRGAN: src upscaled into output; a Cancel kills it.
+    private async Task RunUpscalerAsync(string mp4, string temp, CancellationToken ct)
+    {
             if (_videoUpscaleForSmoke is { } fake)
                 await fake(mp4, temp, ct);
             else
@@ -266,13 +326,6 @@ public partial class MainWindow
                 if (p.ExitCode != 0)
                     throw new ComfyException((await error).Trim());
             }
-            File.Move(temp, mp4, overwrite: true);
-        }
-        catch (Exception x) when (x is not OperationCanceledException) { Log("Video: the upscale to 1080p failed, keeping the video as rendered: " + x.Message); }
-        finally
-        {
-            try { File.Delete(temp); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
-        }
     }
 
     // Anime timing on 2s (VideoGenSettings.OnTwos) for a one-shot video, in place; a failure keeps the video as rendered.

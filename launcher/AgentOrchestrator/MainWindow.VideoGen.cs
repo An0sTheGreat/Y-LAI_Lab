@@ -1346,6 +1346,21 @@ public partial class MainWindow
                     ApplyVideoSettings(s);
                     ReadVideoSettings();
                 });
+            Item("Upscale to 1080p", async () =>
+            {
+                if (UpscaleBlocked(path) is { } no)
+                {
+                    if (!no.Upscaler)
+                    {
+                        Toast(no.Why, "#FF667A");
+                        return;
+                    }
+                    if (SidebarAsk("Upscale to 1080p", "The upscaler isn't installed. Download Real-ESRGAN (about 45 MB) and upscale this video?", "Download") is null
+                        || !await InstallVideoUpscalerAsync() || UpscaleBlocked(path) is not null)
+                        return;
+                }
+                await UpscaleCopyAsync(path);
+            });
             Item("Delete", () =>
             {
                 if (SidebarAsk("Delete video", _settings.DeletePermanently ? $"Delete {Path.GetFileName(path)} for good? It isn't moved to the Recycle Bin."

@@ -241,6 +241,17 @@ public partial class MainWindow
         WebVideoPath(path) is not { } full ? WebNotFound
         : (200, download ? new WebServer.FileBody(full, "video/mp4", Path.GetFileName(full)) : new WebServer.FileBody(full, "video/mp4", null) { Ranged = true });
 
+    // The gallery's Upscale: starts it (202) and returns; the copy shows in the gallery when done. 409 with the reason when it can't start.
+    private (int, object) WebVideosUpscale(JsonElement body)
+    {
+        if (WebVideoPath(WebField(body, "path")) is not { } full)
+            return WebNotFound;
+        if (UpscaleBlocked(full) is { } no)
+            return (409, new { error = no.Why });
+        _ = UpscaleCopyAsync(full);
+        return (202, new { started = true });
+    }
+
     private (int, object) WebVideosDelete(JsonElement body)
     {
         if (WebVideoPath(WebField(body, "path")) is not { } full)
@@ -383,6 +394,25 @@ public partial class MainWindow
                 return Fail("delete");
             if ((await Call("/api/videos/delete", new { path = outside })).Status != 404 || !File.Exists(outside))
                 return Fail("delete outside the folder was not 404");
+
+            // the gallery's Upscale: a "-1080p" copy with the sidecar beside the original; a second one is 409, outside the folder 404
+            _videoUpscaleForSmoke = (src, output, ct) => File.WriteAllBytesAsync(output, [.. File.ReadAllBytes(src), 7], ct);
+            try
+            {
+                var copy = Path.Combine(smokeVideos, "smoke-web-1080p.mp4");
+                if ((await Call("/api/videos/upscale", new { path = mp4 })).Status != 202)
+                    return Fail("upscale did not start");
+                for (var i = 0; i < 100 && _vidUpscaling is not null; i++)
+                    await Task.Delay(50);
+                if (!File.Exists(copy) || new FileInfo(copy).Length != 1001 || !File.Exists(Path.ChangeExtension(copy, ".json")) || new FileInfo(mp4).Length != 1000)
+                    return Fail($"upscale: copy {File.Exists(copy)}, its sidecar {File.Exists(Path.ChangeExtension(copy, ".json"))}, original {new FileInfo(mp4).Length} bytes");
+                if (await Call("/api/videos/upscale", new { path = mp4 }) is not (409, { } again) || again["error"]?.ToString() != "This video is already upscaled."
+                    || (await Call("/api/videos/upscale", new { path = outside })).Status != 404)
+                    return Fail("a second upscale was not 409, or outside the folder not 404");
+                File.Delete(copy);
+                File.Delete(Path.ChangeExtension(copy, ".json"));
+            }
+            finally { _videoUpscaleForSmoke = null; }
 
             if ((await Call("/api/videos/setup", new { action = "other" })).Status != 400)
                 return Fail("an unknown setup step was not 400");
