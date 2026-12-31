@@ -5053,11 +5053,13 @@ STORYBOARD_SCRIPT = ("Write the video prompt for the user's idea as {count} shot
                      "<camera setup>: <what happens>\". Every shot after the first cuts to a clearly different camera setup (side view, low "
                      "close shot, close-up, wide shot, from above) that suits its action. Keep the user's beats, camera wishes and spoken "
                      "lines word for word; call the characters what the look calls them. Reply with the shots only.")
-STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video. Keep the art style, lighting, setting and "
-                    "the looks of every person in frame word for word. Change the framing and poses to match the shot, and leave out whoever "
-                    "and whatever is outside the frame: a close-up of a face, hand or foot has nothing else in it. One frozen picture, no "
-                    "motion, sounds or camera moves. Reply with JSON only: {\"camera\": \"the framing in 2 to 5 words\", \"prompt\": "
-                    "\"the whole image prompt\"}")
+STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video. Order it like this: the opening "
+                    "trigger and style words as they are, then the framing and the action (where each person is, what each is doing, and "
+                    "exactly what touches what), then their looks, the setting and the rest of the style. Keep the art style, lighting, "
+                    "setting and the looks of every person in frame word for word, except a weapon they are not using in this shot: leave "
+                    "that out. Leave out whoever and whatever is outside the frame: a close-up of a face, hand or foot has nothing else in "
+                    "it. Describe only what is there, never what is not. One frozen picture, no motion, sounds or camera moves. Reply with "
+                    "JSON only: {\"camera\": \"the framing in 2 to 5 words\", \"prompt\": \"the whole image prompt\"}")
 STORYBOARD_CHANGE = (" The user asks for a change to this shot: apply it, and also give \"action\": the shot's action rewritten to match, "
                      "otherwise in the same words.")
 LORA_TAG = re.compile(r"\s*<lora:[^<>]*>", re.I)

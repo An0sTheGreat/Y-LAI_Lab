@@ -7,6 +7,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 sections without the headings show as they are.
 
 ## Next publish
+### Desktop App
+- Storyboard is saved as you work and comes back after a restart. Jobs still waiting in the queue are not kept.
+- Drop your own picture onto a shot's thumbnail to use it as that shot's still.
+- Storyboard's writer now puts the framing and the action first in each still's prompt, so the pictures follow the shot more closely.
 ### Web App
 - New **Storyboard** screen in the menu, just above Video Generation: the same board as the PC's Storyboard tab, so you can start it on one and carry on on the other. Write the shots, paint the stills, queue repaints, camera changes and rewrites, tap a still to see it full screen, then send it to Video Generation.
 - On an iPad on its side or a computer it shows the two halves with four shots a page; on a phone, one column with every shot.
