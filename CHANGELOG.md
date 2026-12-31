@@ -6,6 +6,14 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 033363d — 2026-12-31
+### Desktop App
+- Strata: starting a model picked in the Model row (such as Muse-Glimmer) no longer fails with "The saved launch ... belongs to qwen3.8-flash-next"; each picked model keeps its own saved launch. Muse-Glimmer and DeepSeek never get the Qwen speed projection, even with Projection on.
+- Video Generation: **Upscale finished videos** now has an **Upscale size** of 1080p, 2K or 4K, and a gallery video's right-click menu has **Upscale to → 1080p / 2K / 4K**. Copies are saved as "-1080p", "-2k" or "-4k" beside the original.
+- Split H3 videos: a shot that opens with a camera cut is drawn fresh from your picture, so cuts to a side view or a close-up now happen.
+### Web App
+- The Videos page has the same Upscale size picker, and its upscale switch is now saved.
+
 ## 34b223f — 2026-12-31
 ### Desktop App
 - Model Settings' Strata Model list now shows models installed since the app started, and Muse-Glimmer and DeepSeek-V4.1 start in Strata with their own family.
