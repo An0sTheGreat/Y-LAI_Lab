@@ -4990,7 +4990,7 @@ class ShotPlanError(WorkflowError):
 
 
 def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN,
-                       h3: str = "", split: bool = True, kept: list[str] | None = None) -> list[dict[str, Any]]:
+                       h3: str = "", split: bool = True, kept: list[str] | None = None, check_moves: bool = False) -> list[dict[str, Any]]:
     """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
     seconds, and when the model fails (the reason is printed). h3 (h3_shots' mode): the shots in MiniMax H3's own format, and with
     split off (or a plan of one shot) the prompt rewritten into it as one shot."""
@@ -5016,7 +5016,8 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         shots = parse_shots(text, prompt, seconds, shot_min, single)
         if h3 and not single and len(shots) == 1 and len(plan_json(text).get("shots") or []) == 1:
             single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same
-        check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text)) if len(shots) > 1
+        check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text))
+                         or (camera_moves_twice(plan_actions(text)) if check_moves else "") if len(shots) > 1
                          else f"the plan wasn't a usable JSON array of 2 to {min(SHOTS_MAX, seconds // shot_min)} shots of {shot_min} to {SHOT_MAX} s adding up to "
                               f"{seconds} s" if seconds >= 10 and not single else "")
         tries = 0
@@ -5054,8 +5055,44 @@ STORYBOARD_LOOK = ("Write one image-generation prompt for the picture a video st
                    "sounds or story. Reply with the prompt only.")
 STORYBOARD_SCRIPT = ("Write the video prompt for the user's idea as {count} shots of about {each} seconds. Each shot is one line, \"Shot N, "
                      "<camera setup>: <what happens>\". Every shot after the first cuts to a clearly different camera setup (side view, low "
-                     "close shot, close-up, wide shot, from above) that suits its action. Keep the user's beats, camera wishes and spoken "
-                     "lines word for word; call the characters what the look calls them. Reply with the shots only.")
+                     "close shot, close-up, wide shot, from above) that suits its action. A camera can follow, pull back or swing around "
+                     "in one shot, but it can't go to one place and then to another. Where the idea does that (the camera whips to one "
+                     "person, then snaps to another), keep the first move in its shot and make the second its own shot that cuts to it: "
+                     "\"... the camera whips to her.\" and next \"Shot N, <setup>: the camera cuts to him ...\". That is the only reason to "
+                     "write more shots than asked (at most {most}); never split a beat for any other. Never leave out a camera direction, "
+                     "a beat or a spoken line of the idea: keep their words, in their order (a move made into a cut is the one change); "
+                     "call the characters what the look calls them. Reply with the shots only.")
+# a camera sent to one place and then to another ("whipping to him ... then snapping to the warrior"): H3 makes one of the moves and puts
+# whoever it has a picture of at the end of it (seen at 5 s and at 8 s), so the second place is its own shot
+CAMERA_MOVE = re.compile(r"\b(?:whip|snap|pan|swish|swivel)(?:s|es|ing|ping|ped|ned|ed)?\b[^.;]{0,40}?\b(?:to|onto|toward|towards)\b"
+                         r"|\bthen back (?:to|onto)\b", re.I)
+
+
+def camera_sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?;])\s+", text) if re.search(r"\bcamera\b|\bwhip[- ]pan", s, re.I)]
+
+
+def dropped_camera(idea: str, shots: list[str]) -> str:
+    """The first place the idea sends its camera that no one shot shows ("" when all are)."""
+    stems = lambda text: {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())}
+    held = [stems(shot) for shot in shots]
+    for sentence in camera_sentences(idea):
+        for move in CAMERA_MOVE.finditer(sentence):
+            target = re.split(r"[,.;!?]|\bthen\b", sentence[move.end():])[0]
+            want = stems(target)
+            if want and not any(len(want & have) >= BEAT_KEPT * len(want) for have in held):
+                return (f"the shots leave out where the camera goes, \"{(move.group(0) + target).strip()}\"; show it, as its own shot if "
+                        "it is a second place")
+    return ""
+
+
+def camera_moves_twice(actions: list[str]) -> str:
+    """Why a shot asks too much of the camera ("" when none does): two moves to somewhere else. Only sentences about the camera count."""
+    for k, action in enumerate(actions, 1):
+        if sum(len(CAMERA_MOVE.findall(s)) for s in camera_sentences(action)) > 1:
+            return (f"shot {k} sends the camera to two places; give the second its own shot, starting with \"The camera cuts to\", and "
+                    "keep the other words")
+    return ""
 STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video: the instant the shot opens, "
                     "before anything in the SHOT has happened. The video starts on this picture and plays the SHOT from it, so whoever is "
                     "about to move is poised to, not already moving through it, and nothing has yet struck, collided, burst, broken or "
@@ -5105,9 +5142,23 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
         print("Storyboard: writing the look", flush=True)
         look = ask(STORYBOARD_LOOK, idea)
     print("Storyboard: writing the shots", flush=True)
-    video = ask(STORYBOARD_SCRIPT.format(count=max(2, seconds // 5), each=5), f"LOOK:\n{LORA_TAG.sub('', look)}\n\nIDEA:\n{idea}")
+    count = max(2, min(seconds // 5, SHOTS_MAX))  # the planner takes no more, so a 30 s video's shots are 6 s each
+    # one shot more for each second place the idea sends the camera
+    most = min(SHOTS_MAX, count + sum(max(0, len(CAMERA_MOVE.findall(s)) - 1) for s in camera_sentences(idea)))
+    system = STORYBOARD_SCRIPT.format(count=count, each=seconds // count, most=most)
+    user = f"LOOK:\n{LORA_TAG.sub('', look)}\n\nIDEA:\n{idea}"
+    lines = lambda text: [s.strip() for s in re.split(r"(?m)^\W*(?=Shot \d)", text) if s.startswith("Shot")]
+    video, again = ask(system, user), 0
+    wrong = lambda shots: ((f"that is {len(shots)} shots; write at most {most}" if len(shots) > most else "")
+                           or camera_moves_twice(shots) or dropped_camera(idea, shots))
+    while (problem := wrong(lines(video))) and again < PLAN_TRIES:
+        again += 1
+        print(f"Storyboard: asking for the shots again ({again} of {PLAN_TRIES}): {problem}", flush=True)
+        video = ask(system, f"{user}\n\nYOUR LAST ANSWER:\n{video}\n\nIt can't be used: {problem}. Write the shots again.")
+    if len(lines(video)) > count:  # a second camera move got its own shot: 5 s more for each
+        seconds = 5 * min(len(lines(video)), most)
     kept: list[str] = []
-    shots = split_video_prompt(config, role, video, seconds, fps, 5, h3="reference", kept=kept)
+    shots = split_video_prompt(config, role, video, seconds, fps, 5, h3="reference", kept=kept, check_moves=True)
     if len(shots) < 2:
         raise WorkflowError("the writer kept the idea as one shot; try a longer length or describe more beats")
     plan = plan_json(kept[-1]) if kept else {}

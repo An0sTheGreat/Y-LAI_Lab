@@ -462,7 +462,9 @@ public partial class MainWindow
             var made = await AskBoardAsync(new JsonObject { ["idea"] = _sbIdea.Text.Trim(), ["look"] = _sbOriginal.Text.Trim(), ["seconds"] = (int)_sbLength.SelectedItem, ["fps"] = 24, ["has_picture"] = picture.Length > 0 }, cts.Token);
             ShowBoard(made, picture);
             _sbWho.Text = $"2 · What {writer} wrote".ToUpperInvariant();
-            _sbStatus.Text = "Done. Check the shots, then paint.";
+            var longer = _board.Sum(s => s.Seconds) > (int)_sbLength.SelectedItem; // the writer cut to a second place
+            _sbStatus.Text = longer ? $"Done: {_board.Sum(s => s.Seconds)} s, one shot more than you picked, so the camera can show both places. Check the shots, then paint."
+                : "Done. Check the shots, then paint.";
         }
         catch (OperationCanceledException) { _sbStatus.Text = "Cancelled"; }
         catch (Exception x) when (x is ComfyException or IOException or JsonException or InvalidOperationException or KeyNotFoundException or System.ComponentModel.Win32Exception)

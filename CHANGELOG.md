@@ -10,6 +10,7 @@ sections without the headings show as they are.
 ### Desktop App
 - Storyboard videos: each shot now starts on its own still, instead of flashing the first picture before jumping to it.
 - Storyboard stills are now written as the moment each shot opens, before its action happens. Write and paint the shots again to get them.
+- Storyboard keeps every camera direction: where your idea sends the camera to a second place, that becomes its own shot (5 s more) instead of being crammed into one.
 
 ## 1a72b1d — 2026-12-31
 ### Desktop App

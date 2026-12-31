@@ -3137,6 +3137,37 @@ class ChatTests(unittest.TestCase):
         self.assertEqual((own["look"], [s["picture"] for s in own["shots"]]), ("mine", ["", "side view of the warrior"]))
         self.assertIn("He kneels.", changed["prompt"])
 
+    def test_storyboard_gives_a_second_camera_move_its_own_shot(self):
+        twice = ("Shot 1, side view: the blast throws them apart, the camera whipping to the sorcerer crashing through a wall then snapping "
+                 "to lock onto the warrior.")
+        self.assertIn("shot 1", orchestrator.camera_moves_twice([twice]))
+        for one in ("The camera swings quickly around into a side view of the blade.", "The camera slowly pulls back to a wide shot.",
+                    "He snaps his wrist to the left, then snaps it back to the right.", "The camera whip pans to the warrior."):
+            self.assertEqual(orchestrator.camera_moves_twice([one]), "")
+        idea = "They clash, the camera whipping to the sorcerer crashing through a wall then snapping to lock onto the warrior as he skids through rubble."
+        self.assertIn("skids through rubble", orchestrator.dropped_camera(idea, ["The sorcerer goes crashing through a wall."]))
+        scripts = [twice + "\nShot 2, close-up: he smiles.", "\n".join(f"Shot {n}, wide: beat {n}." for n in range(1, 7)),
+                   "Shot 1, side view: they clash.\n\n**Shot 2**, wide: the camera whips to the sorcerer crashing through a wall.\n"
+                   "Shot 3, low shot: the camera cuts to the warrior as he skids through rubble."]
+        self.assertEqual(orchestrator.dropped_camera(idea, scripts[2].split("Shot ")), "")
+        asked, planned = [], []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling):
+                if messages[0]["content"].startswith("Write the video prompt"):
+                    asked.append((messages[0]["content"], messages[-1]["content"]))
+                    return {"content": scripts[len(asked) - 1]}
+                return {"content": json.dumps({"camera": "side", "prompt": "a still"})}
+        def split(config, role, prompt, seconds, fps, shot_min, **options):
+            planned.append((seconds, options["check_moves"]))
+            return [{"seconds": 5, "prompt": "p"} for _ in range(3)]
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "split_video_prompt", split):
+            orchestrator.storyboard_write({}, "planner", {"idea": idea, "seconds": 10, "look": "mine"})
+        self.assertIn("at most 3", asked[0][0])  # two shots in 10 s, one more for the camera's second place
+        self.assertIn("sends the camera to two places", asked[1][1])
+        self.assertIn("that is 6 shots; write at most 3", asked[2][1])
+        self.assertEqual((len(asked), planned), (3, [(15, True)]))  # one shot more than 10 s holds, so 5 s more
+
     def test_generate_video_rejects_bad_image(self):
         make = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})[1]["generate_video"]
         with tempfile.TemporaryDirectory() as folder:
