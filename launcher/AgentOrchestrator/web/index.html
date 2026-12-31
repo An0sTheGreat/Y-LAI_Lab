@@ -20,6 +20,7 @@
 <script type="module" src="js/composer.js"></script>
 <script type="module" src="js/images.js"></script>
 <script type="module" src="js/videos.js"></script>
+<script type="module" src="js/storyboard.js"></script>
 <script type="module" src="js/settings.js"></script>
 <script type="module" src="js/profile.js"></script>
 <script type="module" src="js/skills.js"></script>
@@ -420,6 +421,61 @@
             </div>
           </section>
 
+          <!-- ============================= STORYBOARD ============================= -->
+          <!-- the desktop's tab: one board on the PC (storyboard.js); a large screen or an iPad on its side shows the two columns in a 16:9 area -->
+          <section class="view spage" id="view-storyboard">
+            <header class="vhead">
+              <button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
+              <button class="iconbtn" data-drawer aria-label="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
+              <div class="vhead-main"><h2 class="vtitle">Storyboard</h2><p class="vsub" data-pc-subtitle></p></div>
+            </header>
+            <div class="vbody">
+              <div class="sbboard">
+                <div class="sbcol">
+                  <p class="muted sbsub">Say what you want in your own words. A text model writes it out shot by shot.</p>
+                  <h3 class="sbstep"><b>1</b>Your idea</h3>
+                  <div class="card sbfill" id="sbideacard">
+                    <textarea id="sbidea" rows="3" aria-label="Your idea" placeholder="e.g. my rogue duels an old warlord in the rain and wins with one last charge"></textarea>
+                    <p class="muted">Original prompt (optional)</p>
+                    <textarea id="sborig" rows="2" aria-label="Original prompt" placeholder="The prompt that made your picture"></textarea>
+                    <div class="sbrow">
+                      <label><span class="muted">Writer</span><select id="sbwriter"></select></label>
+                      <label><span class="muted">Length</span><select id="sblen"></select></label>
+                    </div>
+                    <div class="sbrow">
+                      <button type="button" class="chip" id="sbpicbtn">Start from my picture</button>
+                      <img class="sbthumb" id="sbpic" alt="Your picture" hidden>
+                      <button type="button" class="chip" id="sbpicclear" aria-label="Remove the picture" hidden>✕</button>
+                      <input type="file" id="sbpicfile" accept="image/png,image/jpeg,image/webp" hidden>
+                    </div>
+                    <div class="sbrow">
+                      <label><span class="muted">Aspect</span><select id="sbaspect"></select></label>
+                      <label><span class="muted">Resolution</span><select id="sbres"></select></label>
+                    </div>
+                    <p class="muted" id="sbshape" hidden></p>
+                    <div class="sbrow sbgo">
+                      <button type="button" class="btn" id="sbwrite" disabled>Write the shots</button>
+                      <button type="button" class="btn" id="sbpaint" disabled>Paint the stills</button>
+                    </div>
+                    <div class="sbrow"><span class="muted" id="sbstatus" role="status"></span><button type="button" class="chip sbcancel" id="sbcancel" hidden>Cancel</button></div>
+                  </div>
+                  <h3 class="sbstep"><b>2</b><span>What <span id="sbwho">the writer</span> wrote</span></h3>
+                  <div class="card sbfill" id="sblookcard">
+                    <p class="muted">The look, used in every shot</p>
+                    <textarea id="sblook" rows="5" aria-label="The look" placeholder="Appears after Write the shots"></textarea>
+                  </div>
+                  <h3 class="sbstep"><b>3</b>Make the video</h3>
+                  <div class="card sbrow sbsendcard"><span class="muted">Unlocks when every still is painted.</span><button type="button" class="btn" id="sbsend" disabled>Send to Video Generation</button></div>
+                </div>
+                <div class="sbcol" id="sbright">
+                  <div class="sbpager" id="sbpager" hidden><button type="button" id="sbprev" aria-label="Previous shots">&#8249;</button><span id="sbrange"></span><button type="button" id="sbnext" aria-label="Next shots">&#8250;</button></div>
+                  <div class="sbempty" id="sbnoshots">Your shots appear here.</div>
+                  <div class="sbshots" id="sbshots"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- ============================= SKILLS ============================= -->
           <section class="view spage" id="view-skills">
             <header class="vhead">
@@ -735,6 +791,7 @@
             <div class="navhead"><button data-fold>Creator suite <svg class="ic sm"><use href="#i-down"/></svg></button></div>
             <div class="navrows">
               <button class="drawer-item" data-open="view-images"><svg class="ic sm"><use href="#i-image"/></svg> Images</button>
+              <button class="drawer-item" data-open="view-storyboard"><svg class="ic sm"><use href="#i-panel"/></svg> Storyboard</button>
               <button class="drawer-item" data-open="view-videos"><svg class="ic sm"><use href="#i-video"/></svg> Video Generation</button>
               <button class="drawer-item" data-files><svg class="ic sm"><use href="#i-folder"/></svg> Files</button>
             </div>
