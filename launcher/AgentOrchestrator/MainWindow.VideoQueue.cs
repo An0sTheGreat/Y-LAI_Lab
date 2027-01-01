@@ -504,7 +504,7 @@ public partial class MainWindow
                 DetachAnswer(reply); // text that streamed before the call stays above the card and the video
                 card = ShowPendingVideo(reply, job.Aspect, job.FirstFrame);
             }
-            mine = EnqueueVideo(job, forChat: true);
+            mine = shots is null && ChatsFilm && job.Seconds >= VideoGen.SplitNeverUnder ? EnqueuePlannedVideoAsync(job, forChat: true) : EnqueueVideo(job, forChat: true);
             VideoChanged += Progress;
             Progress();
             try { video = await mine; }

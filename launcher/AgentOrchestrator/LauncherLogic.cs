@@ -158,7 +158,7 @@ internal static class LauncherLogic
     public sealed record ImageGenRequest(string Model, string Style, int Width, int Height, bool Negative, bool UnloadChat, string AutoResolution = "", int AutoShort = 0);
 
     // Video generation (ready and "Chats can make videos" on): the generate_video tool's default length and frame rate.
-    public sealed record VideoGenRequest(int Seconds, int Fps, bool Split = false, string Planner = "planner", string Model = "LTX 2.5"); // Split: the engine plans shots (orchestrator.video_gen_extras) with Planner's model
+    public sealed record VideoGenRequest(int Seconds, int Fps, bool Split = false, string Planner = "planner", string Model = "LTX 2.5", bool Film = false); // Film: this PC directs it (MainWindow.Film.cs); Split: the engine plans shots (orchestrator.video_gen_extras) with Planner's model
 
     private static object? ImageGenJson(Extras? extras) => extras?.ImageGen is { } g
         ? new { model = g.Model, style = g.Style, width = g.Width, height = g.Height, negative = g.Negative, unload_chat = g.UnloadChat, auto_resolution = g.AutoResolution, auto_short = g.AutoShort } : null;
@@ -421,7 +421,7 @@ internal static class LauncherLogic
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
             image_gen = ImageGenJson(extras), // absent when off
-            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSecondsFor(v.Split), model = v.Model, split = v.Split, planner = v.Planner } : null, // absent when off
+            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSecondsFor(v.Split), model = v.Model, split = v.Split, planner = v.Planner, film = v.Film } : null, // absent when off
             title,
             suggest,
             effort,
@@ -551,7 +551,7 @@ internal static class LauncherLogic
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
             image_gen = ImageGenJson(extras), // absent when off
-            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSecondsFor(v.Split), model = v.Model, split = v.Split, planner = v.Planner } : null, // absent when off
+            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSecondsFor(v.Split), model = v.Model, split = v.Split, planner = v.Planner, film = v.Film } : null, // absent when off
             title,
             effort,
         }, RequestJson);

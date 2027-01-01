@@ -12,6 +12,7 @@ public partial class MainWindow
 {
     private const int StillRepaints = 2; // times a picture with a serious fault is painted again
     private readonly SemaphoreSlim _filmGate = new(1, 1);
+    private bool _filmForChat; // for the chat turn that waits on it: its own model is off the GPU already, so the writer needn't wait for the turn's end
     private bool _filming; // the board is being made by itself: its buttons wait
     private string BoardBefore => _sbFile + ".before"; // the storyboard a film took the place of
 
@@ -20,8 +21,11 @@ public partial class MainWindow
         : !H3ReferenceInstalled() ? "MiniMax H3's reference build isn't installed"
         : ImageGen.ChatModel(_settings.ImageGen) is null ? "no image model is chosen on the Images page" : null;
 
+    // A chat's video is directed too: on this PC, by the same switches as the tab's.
+    private bool ChatsFilm => _settings.VideoGen is { Model: VideoGen.MiniMaxH3, UsePlanner: true, SplitShots: true } && !VideoOnPrimary && FilmRefusal() is null;
+
     // job's storyboard, written, painted, checked and kept in FilmsFolder for its prompt; the job with its first frame.
-    private async Task<VideoJob> FilmAsync(VideoJob job, CancellationToken ct)
+    private async Task<VideoJob> FilmAsync(VideoJob job, bool forChat, CancellationToken ct)
     {
         void Show() => SetVideoState(0, "Storyboard: " + _sbStatus.Text);
         _plans++; // busy from here to the queue
@@ -34,7 +38,7 @@ public partial class MainWindow
             EnsureBoard();
             while (_sbWriting || _sbPumping)
                 await Task.Delay(250, ct);
-            (_filming, _sbStopped) = (true, false);
+            (_filming, _filmForChat, _sbStopped) = (true, forChat, false);
             StoryboardChanged += Show;
             using var stop = ct.Register(() => Dispatcher.BeginInvoke(CancelBoard));
             KeepBoardBefore();
@@ -69,7 +73,7 @@ public partial class MainWindow
         finally
         {
             StoryboardChanged -= Show;
-            _filming = false;
+            _filming = _filmForChat = false;
             _plans--;
             if (gated)
                 _filmGate.Release();

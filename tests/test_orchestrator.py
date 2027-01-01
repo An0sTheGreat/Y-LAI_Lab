@@ -3183,11 +3183,33 @@ class ChatTests(unittest.TestCase):
         plan = orchestrator.scene_plan(json.dumps({**self.KEEPER, "cast": [{k: v for k, v in c.items() if k != "box"} for c in self.KEEPER["cast"]]}))
         self.assertNotIn("<Picture cast1>", orchestrator.h3_scene(plan))
         request = {"check": {"plan": plan, "first": "", "pictures": [{"index": 0, "picture": "data:image/png;base64,AAAA"}]}}
-        with self._board_writer({"faults": [], "boxes": {"The Keeper": [250, 100, 600, 980], "a ghost": [0, 0, 1, 1]}}) as asked:
+        with self._board_writer({"faults": [], "boxes": {"Keeper": [250, 100, 600, 980], "a ghost": [0, 0, 1, 1]}}) as asked:
             made = orchestrator.storyboard_check({}, "planner", request)
         self.assertEqual(made["plan"]["cast"][0]["box"], [0.25, 0.1, 0.6, 0.98])  # a local model's thousandths
         self.assertIn("<Picture cast1>", made["scene"])
         self.assertEqual(sum(p["type"] == "image_url" for p in asked[0][-1]["content"]), 1)
+
+    def test_storyboard_model_caps_a_local_models_thinking(self):
+        sent, loads = [], []
+        class Client:
+            llama_port = 8899
+            auto_load = {"max_seq_length": 100352, "gpu_layers": 99}
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling):
+                sent.append(sampling)
+                loads.append(self.auto_load)
+                return {"content": "x"}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {"top_p": 0.9})):
+            orchestrator.storyboard_model({}, "planner", 500)("s", "u")
+            self.assertEqual((sent[0]["thinking_budget_tokens"], sent[0]["reasoning_effort"], sent[0]["max_tokens"]), (500, "low", 8500))
+            # nothing else is on the card: it looks at pictures with the GPU, in a context a storyboard fits
+            self.assertEqual(loads[0], {"max_seq_length": orchestrator.STORYBOARD_WINDOW, "gpu_layers": 99, "mmproj_offload": "on"})
+            Client.llama_port = 0  # a cloud model takes no such field
+            orchestrator.storyboard_model({}, "planner", 500)("s", "u")
+            self.assertFalse({"thinking_budget_tokens", "reasoning_effort", "reasoning_budget"} & set(sent[1]))
+            with patch.dict(orchestrator.ROLE_REMOTE, {"planner": {"server": "strata"}}):
+                orchestrator.storyboard_model({}, "planner", 500)("s", "u")
+            self.assertEqual(sent[2]["reasoning_budget"], 500)
 
     def test_storyboard_check_says_when_the_model_is_blind(self):
         request = {"check": {"plan": orchestrator.scene_plan(json.dumps(self.KEEPER)), "pictures": [{"index": 1, "picture": "data:image/png;base64,BBBB"}]}}
@@ -3425,6 +3447,17 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(order[:3], ["split", "unload", "video"])
         self.assertEqual((sent[0]["seconds"], len(sent[0]["shots"])), (12, 2))
         self.assertEqual(sent[1]["seconds"], 30)
+
+    def test_generate_video_leaves_a_film_to_the_apps_director(self):
+        sent = []
+        tools, handlers, note = orchestrator.video_gen_extras({"video_gen": {**self.VIDEO_GEN, "split": True, "film": True, "max_seconds": 30}},
+                                                              lambda *a: self.fail("the app plans a film"))
+        with patch.object(orchestrator, "unload_models", lambda: None), patch.object(orchestrator, "launcher_call", lambda e, **d: sent.append(d) or {"result": "ok"}):
+            handlers["generate_video"]("a fox", duration=99)
+        self.assertEqual(sent[0]["seconds"], 20)  # one render
+        self.assertNotIn("shots", sent[0])
+        self.assertIn("in the user's own words", tools[0]["function"]["parameters"]["properties"]["prompt"]["description"])
+        self.assertNotIn("Write the prompt yourself", note)
 
     def test_generate_video_without_split_is_unchanged(self):
         sent = []

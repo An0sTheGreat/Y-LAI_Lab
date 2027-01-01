@@ -61,7 +61,7 @@ public partial class MainWindow
                     if (replan || VideoGen.SavedScene(boards, job.Prompt, job.Seconds) is null)
                     {
                         using var filming = CancellationTokenSource.CreateLinkedTokenSource(ct, _planCts.Token);
-                        job = await FilmAsync(job, filming.Token);
+                        job = await FilmAsync(job, forChat, filming.Token);
                     }
                 }
             if (job.Seconds <= VideoGen.MaxSeconds && VideoGen.SavedScene(boards, job.Prompt, job.Seconds) is { } scene)

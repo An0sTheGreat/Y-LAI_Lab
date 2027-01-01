@@ -448,7 +448,7 @@ public partial class MainWindow
                 _sbStatus.Text = "Waiting for the GPU…";
             await _planGate.WaitAsync(ct);
             gated = true;
-            while (_videoOnGpu || ImageBusy || _chatBusy)
+            while (_videoOnGpu || ImageBusy || _chatBusy && !_filmForChat)
                 await Task.Delay(250, ct);
             StopImageServer(); // the picture model leaves the GPU to the writer
             if (LocalWorker(writer) || ServerAgent(writer))

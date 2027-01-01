@@ -4983,8 +4983,9 @@ def scene_plan(text: str) -> dict[str, Any]:
         if isinstance(c, dict) and said(c, "name") and said(c, "look"):
             box = picture_box(c.get("box"))
             cast.append({"name": said(c, "name"), "look": said(c, "look"), "voice": said(c, "voice")} | ({"box": box} if box else {}))
-    names = {c["name"].lower(): c["name"] for c in cast}
-    called = lambda n: names.get(str(n).strip().lower(), str(n).strip())
+    bare = lambda name: str(name).strip().lower().removeprefix("the ")
+    names = {bare(c["name"]): c["name"] for c in cast}
+    called = lambda n: names.get(bare(n), str(n).strip())
 
     def frame(d: dict[str, Any]) -> dict[str, Any]:
         shown = d.get("shown") if isinstance(d.get("shown"), dict) else {}
@@ -5253,19 +5254,22 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
 STORYBOARD_PLAN = """You plan a SECONDS-second video that one video model renders in a single pass. START Reply with JSON only:
 {"style": "one or two sentences: the picture's art style, line work, palette and grain",
  "cast": [{"name": "short name used everywhere, like 'the keeper'", "look": "age, face, hair, build and clothes exactly as in the picture; nothing they hold", "voice": "their voice in a few words", "box": [left, top, right, bottom] as fractions of the picture, tight around the whole person}],
- "shots": [{"seconds": whole number, "who": ["names in this shot"], "camera": "the framing in 2 to 5 words", "summary": "what happens, in one sentence", "place": "the place at the instant this shot opens: what closes the background, the weather, where the light comes from then and its colour; a light that comes on later belongs in the action", "framing": "the camera setup the shot opens on and where everyone is in the frame", "action": "what happens, in order, with the camera's moves", "opening": "the frozen first instant as a still picture: the framing, each person's pose, what each hand holds or touches, where they look", "shown": {"the name of each person visible in \\"opening\\", nobody who comes in later": "who they are first, with their age ('an elderly woman with a lined face'), then the words of their look that this framing shows, always with the collar and its colour; a close-up of a face shows no trousers or boots"}}],
+ "shots": [{"seconds": whole number, "who": ["names in this shot"], "camera": "the framing in 2 to 5 words", "summary": "what happens, in one sentence", "place": "the place at the instant this shot opens: what closes the background, the weather, where the light comes from then and its colour; a light that comes on later belongs in the action", "framing": "the camera setup the shot opens on and where everyone is in the frame", "action": "what happens, in order, with the camera's moves", "opening": "the frozen first instant as a still picture: the shot size, the camera's height (from the ground, low, eye level, high above) and side (front, three-quarter, side, behind), what is large in the foreground, each person's pose, what each hand holds or touches, where they look", "shown": {"the name of each person visible in \\"opening\\", nobody who comes in later": "who they are first, with their age ('an elderly woman with a lined face'), then the words of their look that this framing shows, always with the collar and its colour; a close-up of a face shows no trousers or boots"}}],
  "ending": {"who": ["names"], "camera": "as above", "place": "as above, at the last instant", "picture": "the frozen last instant as a still picture", "shown": {"name": "as above"}},
  "sound": "ambience and effects through the whole video", "music": "one continuous score and how it develops"}
 Rules:
 - When the idea says what happens step by step, keep every beat, camera direction and spoken line of it, in order, and add none. A new shot only where it cuts.
-- When it is only a premise, direct it: one small story that fits in SECONDS seconds, told by what people do. Somebody wants something, something turns, and the last image answers the first. About one shot for every 5 seconds, each of another size (wide, medium, close) and from another side, with one clear action and one camera move that has a reason, cut on a movement or a look. People keep their side of the frame from shot to shot. At most one short spoken line, only where it makes the story stronger. Pick what films well: one or two people, large movements that read at once, weather, fire, water, cloth and light that move; no crowds, no writing, screens or mirrors, no small work with the fingers.
+- When it is only a premise, direct it: one small story that fits in SECONDS seconds, told by what people do. Somebody wants something, something turns, and the last image answers the first. About one shot for every 5 seconds, each from a camera that stands somewhere else: another size (wide, medium, close), another height and another side than the shot before, so no two pictures could be taken for each other. Each has one clear action and one camera move that has a reason, and cuts on a movement or a look. People keep their side of the frame from shot to shot. At most one short spoken line, only where it makes the story stronger. Pick what films well: one or two people, large movements that read at once, weather, fire, water, cloth and light that move; no crowds, no writing, screens or mirrors, no small work with the fingers.
 - A follow, whip, swing or pull-back stays inside its shot.
 - Shots are 2 to 10 seconds, give each the time its beats need, and add up to exactly SECONDS. An idea with no cut is one shot of the whole length.
+- "opening" is the instant before the shot's "action", so the action can still happen: if she kneels down in it, the opening shows her standing; if he lights the lamp, the lamp is dark. And it is the instant after the shot before it: who was left kneeling with a flower in the right hand opens the next shot kneeling with it in the right hand, unless time has passed.
 - The first shot starts exactly as the picture stands. Never ask for something the picture already shows, and say first how people get from that pose into the action.
 - Name each camera move with its amplitude (small, large) and speed (slow, medium, fast). Actions run on from each other: nobody holds a pose and waits.
 - Write a spoken line as: NAME, in VOICE, says: <d>[English] the words</d>, with the language it is in.
 - With an original prompt, word "style" and every "look" as it does, but where it and the picture differ (a colour, a garment) the picture is right.
 - Everywhere but in "look", call people only by their cast names and never describe their looks. "opening" and "ending" are still pictures: no movement, sound or speech in them. They say only what is there, never what is missing or not yet: for a lamp still out, "a black, dark lamp room". Say light by where it comes from ("lit warm from behind"), never as a glow on a cheek or a hand. Name the shot size first and keep to it: a close-up is the face filling the picture, with nothing below the shoulders and nothing in the hands.
+- Seen from behind, say so twice in "opening" ("from behind, her back to us, her face out of sight"), and "shown" holds the back of the head and of the clothes, no face, eyes or glasses.
+- A thing the story turns on (a flower, a sword, a letter) has one look: give its kind, size and colour in the same words every time it is in an "opening" or the "ending", and say where it is or in which hand.
 - Keep the place and its light the same between shots unless the idea goes somewhere else; then carry over the weather, the time of day and the palette."""
 STORYBOARD_SEEN = "You are shown the picture the video starts on, and the user's idea."
 STORYBOARD_UNSEEN = ("The video starts on the user's picture, which you can't see: go by the original prompt and the idea, and leave out \"box\".")
@@ -5277,7 +5281,7 @@ STORYBOARD_CHECK = """You check a painted picture before a video model brings it
 {"seen": "what PAINTED shows, in two sentences: how close the camera is, who is there, each person's pose, what each hand holds, the light",
  "faults": [{"what": "one fault", "serious": true or false}],
  "fix": "when a fault is serious: one or two sentences to add to its description so it is painted right; say what must be there, never what must not"BOXES}
-Serious: a person too many or missing; somebody with another face, age, hair or clothes than in FIRST, or wearing what belongs to somebody else; a thing the shot is about that is missing, in the wrong hand or held by nobody; a third arm, a missing hand, a body or a blade bent or passing through something it shouldn't; a distance from the camera that is clearly another one (a whole body where a close-up is asked for); a lamp or fire that is lit but must be out, or the other way round; letters, a border or several panels in the picture.
+Serious: a person too many or missing; somebody with another face, age, hair or clothes than in FIRST, or wearing what belongs to somebody else; a thing the shot is about that is missing, in the wrong hand or held by nobody; a third arm, a missing hand, a body or a blade bent or passing through something it shouldn't; a distance or side of the camera that is clearly another one (a whole body where a close-up is asked for, a face where the back is asked for); the thing the shot is about in another colour or of another kind; a lamp or fire that is lit but must be out, or the other way round; letters, a border or several panels in the picture.
 Not serious: a slightly different pose, angle, background or weather, a detail of cloth, anything you aren't sure of. A good picture has no faults: say so with an empty list."""
 STORYBOARD_BOXES = (",\n \"boxes\": {\"each person's name\": [left, top, right, bottom] as fractions of PAINTED, tight around the whole person}")
 STORYBOARD_CHANGE = ("You change one part of a planned video as the user asks. You get the people in it, the part as JSON and the change. Reply with "
@@ -5289,11 +5293,21 @@ STORYBOARD_CHANGE = ("You change one part of a planned video as the user asks. Y
 LORA_TAG = re.compile(r"\s*<lora:[^<>]*>", re.I)
 
 
-def storyboard_model(config: dict[str, Any], role: str) -> Callable[[str, Any], str]:
-    """ask(system, user) -> the role's model's answer; user is a text, or the parts of a message with a picture."""
+STORYBOARD_WINDOW = 24576  # tokens of context a storyboard's model is loaded with, at most: two pictures, the plan and its thinking
+
+
+def storyboard_model(config: dict[str, Any], role: str, think: int = 2000) -> Callable[[str, Any], str]:
+    """ask(system, user) -> the role's model's answer; user is a text, or the parts of a message with a picture. Thinking is off; a local
+    model that can't switch it off thinks for at most `think` tokens (Muse Glimmer's own default is thousands, for every picture)."""
     client, sampling = role_settings(config, role)
+    if getattr(client, "llama_port", 0) and getattr(client, "auto_load", None):  # the card is free while it works: its eyes go there too
+        client.auto_load = {**client.auto_load, "mmproj_offload": "on", "max_seq_length": min(int(client.auto_load.get("max_seq_length") or STORYBOARD_WINDOW), STORYBOARD_WINDOW)}
     model = client.ensure_model(role, False)
-    sampling = {**sampling, "max_tokens": 8000, "temperature": 0.4, "enable_thinking": False}
+    sampling = {**sampling, "max_tokens": 8000 + think, "temperature": 0.4, "enable_thinking": False}
+    if getattr(client, "llama_port", 0):
+        sampling |= {"reasoning_effort": "low", "thinking_budget_tokens": think}
+    elif (ROLE_REMOTE.get(role) or {}).get("server") in ("basalt", "strata"):
+        sampling["reasoning_budget"] = think
     return lambda system, user: answer_text(client.complete(
         model, [{"role": "system", "content": system}, {"role": "user", "content": user}], sampling)).strip()
 
@@ -5367,7 +5381,7 @@ def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any])
     plan, first = asked["plan"], str(asked.get("first") or "")
     if blind := vision_problem(config, role):
         return {"checks": [], "blind": blind}
-    ask, checks, made = storyboard_model(config, role), [], {}
+    ask, checks, made = storyboard_model(config, role, think=500), [], {}
     show = lambda name, url: [{"type": "text", "text": f"{name}:"}, {"type": "image_url", "image_url": {"url": url}}]
     for picture in asked["pictures"]:
         k = int(picture["index"])
@@ -5380,8 +5394,9 @@ def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any])
         faults = [str(f.get("what") or "").strip() for f in faults if isinstance(f, dict) and f.get("serious") is True]
         checks.append({"index": k, "seen": str(said.get("seen") or ""), "faults": [f for f in faults if f], "fix": str(said.get("fix") or "").strip() if faults else ""})
         if boxes and isinstance(said.get("boxes"), dict):
-            found = {str(n).strip().lower(): picture_box(b) for n, b in said["boxes"].items()}
-            plan["cast"] = [{**c, **({"box": box} if (box := found.get(c["name"].lower())) else {})} for c in plan["cast"]]
+            bare = lambda name: str(name).strip().lower().removeprefix("the ")  # a model answers "robot" for "the robot"
+            found = {bare(n): picture_box(b) for n, b in said["boxes"].items()}
+            plan["cast"] = [{**c, **({"box": box} if (box := found.get(bare(c["name"]))) else {})} for c in plan["cast"]]
             made = {"plan": plan, "scene": storyboard_scene(plan)}
     return {"checks": checks, **made}
 
@@ -7109,13 +7124,16 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[
     if not isinstance(gen, dict):  # off: the note only when the latest message asks for a video, so the model says so instead of improvising
         users = [m for m in request.get("messages") or [] if isinstance(m, dict) and m.get("role") == "user"]
         return [], {}, NO_VIDEO_NOTE if users and VIDEO_ASKED.search(message_text(users[-1].get("content"))) else ""
-    split = bool(gen.get("split")) and splitter is not None
+    film = bool(gen.get("film"))  # the app directs it: it writes the shots, paints and checks their pictures, and renders them in one pass
+    split = bool(gen.get("split")) and splitter is not None and not film
     top = min(int(gen.get("max_seconds") or VIDEO_MAX_SECONDS), VIDEO_MAX_SPLIT_SECONDS if split else VIDEO_MAX_SECONDS)
     default = int(gen.get("seconds") or 10)
     model = gen.get("model") or "LTX 2.5"
     tool = function_tool("generate_video", f"Make a short video for the user with {model}; the user sees it beside the chat. It takes minutes. "
                          "Give image to animate a picture; leave it out for text to video.",
-                         {"prompt": {"type": "string", "description": "The full video description: the subject, the action over time, the setting, the camera and the light."},
+                         {"prompt": {"type": "string", "description": "What the film is about, in the user's own words, with every detail they gave: people, looks, place, style, "
+                                     "what happens, spoken lines. One sentence is enough: a director turns it into shots, camera moves and pictures." if film else
+                                     "The full video description: the subject, the action over time, the setting, the camera and the light."},
                           "image": {"type": "string", "description": "Only to animate a picture: its full path."},
                           "duration": {"type": "integer", "description": f"Seconds, 1 to {top} (default {default})."},
                           "negative": {"type": "string", "description": "What to keep out of the video."},
@@ -7143,7 +7161,8 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[
         return str(answer.get("result") or "")
 
     note = (f"\n\nVIDEO GENERATION\nYou can make short videos with generate_video, rendered by {model} (it takes minutes). Use it when the user asks "
-            "for a video or clip. Write the prompt yourself: the subject, the action over time, the setting, the camera and the light. "
+            "for a video or clip. " + ("Give it the idea and the user's own details; don't add shots or camera moves they didn't ask for, a director does that. It takes about 20 minutes. " if film
+                                       else "Write the prompt yourself: the subject, the action over time, the setting, the camera and the light. ") +
             "To animate a picture, set image to its full path. Set duration in seconds (1 to " + str(top) + f", default {default}) only when the user asks for a length. "
             "The video is saved at the path its result gives.")
     return [tool], {"generate_video": generate_video}, note

@@ -1253,7 +1253,7 @@ public partial class MainWindow
     // the GPU, as the chat's own pictures do; the next chat message loads its model again. Not while a reply or a run is using them.
     private async Task FreeGpuForImageAsync(ImageSettings s, CancellationToken ct)
     {
-        if (s.RemoteModel.Length > 0 || s.SharedModel.Length > 0 || _settings.ImageKeepBoth || ChatModelsInUse)
+        if (s.RemoteModel.Length > 0 || s.SharedModel.Length > 0 || _settings.ImageKeepBoth || ChatModelsInUse && !_filmForChat) // a chat's film: its writer leaves to paint
             return;
         StopLocalServer();
         if (_settings.ShareModels)
