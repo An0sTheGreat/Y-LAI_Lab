@@ -14,6 +14,7 @@ sections without the headings show as they are.
 - The Storyboard tab shows the film's shots, so you can change one and film it again. The storyboard you had before comes back with "Back to my storyboard".
 - "Paint the stills" checks its pictures too, and repaints one with a wrong person, a missing object, an extra arm or the wrong framing. What it couldn't fix is written on the shot's card.
 - A video with very quiet sound is brought to a normal level.
+- When ComfyUI crashes during a video, it is started again and the video goes on by itself.
 - A storyboard of up to 20 s now renders as one video instead of shot by shot, so the people, the place and the light stay the same throughout. Cuts land where your idea has them, and only there.
 - A longer storyboard, or one at a Quality your graphics card can't hold for its whole length, is filmed in parts that meet at a cut. So a 20 s film at Quality 1.0 MP comes out at 1344x768 on a 16 GB card, in about twice the time.
 - The Storyboard writer sees your picture (Claude, or a local model with vision) and plans the whole scene at once. A camera that follows, whips or pulls back stays in one shot.
