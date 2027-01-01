@@ -33,6 +33,11 @@ returns a finished film. Nothing is asked in between.
 - A reference picture's own view wins over "seen from behind" unless the words describe the back (no face, eyes or glasses).
 - The whole first frame as a reference copies its background and mixes two people's clothes. One picture for each person does neither, also with two
   of them in the shot (42 s to paint, 22 s with one).
+- Krea places people from left to right in the order it gets their pictures, whatever the words say, so the engine orders them by the side the plan
+  gives each (`scene_people`). It also has to be told how many there are, or it paints one of them twice.
+- A boot or a hand in the foreground: describe and reference only who is really in view, or the whole person is painted.
+- The writer's rules must not hold examples a story could use: a small model copies them word for word.
+- A render that is given the picture of somebody who comes later can show them early, so each part knows only its own people.
 - Two alike pictures at the start and end of a shot hold the camera still, whatever the action says.
 - A model's box comes back in thousandths at times.
 - Muse Glimmer thinks for thousands of tokens by default; 500 are enough to check a picture, 2000 to write a film.
