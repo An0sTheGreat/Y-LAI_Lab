@@ -279,7 +279,8 @@ public partial class App : Application
         if (Array.FindIndex(e.Args, a => a.Equals("--webapp-dev", StringComparison.OrdinalIgnoreCase)) is var dev and >= 0 && dev + 1 < e.Args.Length &&
             int.TryParse(e.Args[dev + 1], out var devPort))
         {
-            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-dev-{Guid.NewGuid():N}"));
+            if (Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA") is not { Length: > 0 }) // a folder already named there: a live test with settings of its own
+                Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-dev-{Guid.NewGuid():N}"));
             AgentOrchestrator.MainWindow.NoTailnet = true; // no pairing or sync with this PC's real tailnet
             AgentOrchestrator.MainWindow.NoMediaSweep = true;
             var window = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,

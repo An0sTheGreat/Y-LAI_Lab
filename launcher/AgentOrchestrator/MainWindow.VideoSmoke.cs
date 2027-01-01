@@ -138,6 +138,22 @@ public partial class MainWindow
                 return Fail($"start failure: thrown \"{failed}\", status \"{VideoState.Status}\", restores {restores.Count - restored}, chat {restores.Count > 0 && restores[^1].Chat}");
             _videoRunnerForSmoke = Runner;
 
+            // 3b. A chat's video while its turn runs: the model a film's writer left loaded leaves the GPU to the render; a page's
+            //     video leaves a reply's model alone.
+            var freed = new List<int>();
+            foreach (var forChat in new[] { true, false })
+            {
+                var stopped = 0;
+                (_chatBusy, _stopServerStub) = (true, () => stopped++);
+                try { await EnqueueVideo(Job("in a turn", 41), forChat); }
+                finally { (_chatBusy, _stopServerStub) = (false, null); }
+                freed.Add(stopped);
+                for (var i = 0; i < 40 && VideoBusy; i++)
+                    await Task.Delay(50);
+            }
+            if (freed is not [> 0, 0])
+                return Fail($"the chat model's server stopped for a chat's video and for a page's while a turn runs: {string.Join(", ", freed)} times");
+
             // 4. Mid-render: a picture waits for the video; a chat job goes to the front; the running one can't be unqueued; Cancel
             //    interrupts, then releases, and every job left throws.
             ScanImageFolder(); // the Images page, as a chat's picture builds it (its status line shows the wait)

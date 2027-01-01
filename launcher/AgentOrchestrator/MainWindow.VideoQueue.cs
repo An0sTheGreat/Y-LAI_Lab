@@ -361,7 +361,7 @@ public partial class MainWindow
             (_warmVideo, srv) = (null, null);
             _warmTimer?.Stop();
             SetVideoState(0, "Freeing the GPU…");
-            await FreeGpuForImageAsync(new ImageSettings(), ct);
+            await FreeGpuForImageAsync(new ImageSettings(), ct, forChat: _videoQueue.Any(v => v.ForChat));
             await PushOffGpuAsync("a video");
             StopImageServer();
             Log($"Video time: GPU freed in {VideoTook(jobStart)}");

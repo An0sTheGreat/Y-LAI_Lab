@@ -1251,9 +1251,10 @@ public partial class MainWindow
 
     // One model at a time (Keep both models loaded off, the Image Gen menu): a picture made on this PC first sends the chat models off
     // the GPU, as the chat's own pictures do; the next chat message loads its model again. Not while a reply or a run is using them.
-    private async Task FreeGpuForImageAsync(ImageSettings s, CancellationToken ct)
+    // forChat: a chat's own video, whose turn waits for it alone with its model already off (WaitAloneAsync): what is loaded is the film's writer.
+    private async Task FreeGpuForImageAsync(ImageSettings s, CancellationToken ct, bool forChat = false)
     {
-        if (s.RemoteModel.Length > 0 || s.SharedModel.Length > 0 || _settings.ImageKeepBoth || ChatModelsInUse && !_filmForChat) // a chat's film: its writer leaves to paint
+        if (s.RemoteModel.Length > 0 || s.SharedModel.Length > 0 || _settings.ImageKeepBoth || ChatModelsInUse && !_filmForChat && !forChat) // a chat's film: its writer leaves to paint
             return;
         StopLocalServer();
         if (_settings.ShareModels)
