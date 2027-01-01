@@ -676,13 +676,15 @@ internal static class ImageGen
     // Krea 2's identity LoRA: with it the model paints a reference picture's person again, in another pose and place. The rank-64 cut of v1.1.
     public static readonly ImageFile IdentityLora = new(LoraFlag, "conradlocke/krea2-identity-edit", "krea2_identity_edit_v1_1_r64.safetensors", 457111048);
 
+    public const string NoIdentityLora = "its character LoRA isn't installed";
+
     // s set to paint picture's people again; why it can't ("" when it can: s is unchanged otherwise). loraDir: the recipe's LoRA folder (LoraFolder).
     public static string WithReference(ImageSettings s, string picture, string? loraDir)
     {
         if (s.RecipeId != "krea-2-turbo" || s.SharedModel.Length > 0 || s.RemoteModel.Length > 0)
             return "only Krea 2 on this PC paints from a picture";
         if (loraDir is null || !File.Exists(Path.Combine(loraDir, IdentityLora.Path)))
-            return "its character LoRA isn't installed";
+            return NoIdentityLora;
         (s.RefImage, s.Loras) = (picture, [new(IdentityLora.Path, 1), .. s.Loras]);
         return "";
     }

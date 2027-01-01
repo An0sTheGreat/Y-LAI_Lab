@@ -6,6 +6,17 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- A storyboard of up to 20 s now renders as one video instead of shot by shot, so the people, the place and the light stay the same throughout. Cuts land where your idea has them, and only there. Longer storyboards still render shot by shot.
+- The Storyboard writer sees your picture (Claude, or a local model with vision) and plans the whole scene at once. A camera that follows, whips or pulls back stays in one shot.
+- Each shot's picture is painted from your first frame, so characters keep their face and clothes. It needs Krea 2 and a character reference (435 MB), which the Storyboard page offers to download when it is missing.
+- A storyboard has one more picture: the one the video ends on.
+- A storyboard's video size is lowered by itself to what your graphics card can hold for its length.
+- To change a shot of a storyboard written before this update, write the shots again first.
+### Web App
+- The phone's Storyboard shows the ending picture as a card of its own.
+
 ## 14f95b1 — 2026-12-31
 ### Desktop App
 - A Strata agent running DeepSeek-V4.1 or Muse Glimmer now offers its effort levels in the chat box: DeepSeek Off to Max, Muse Glimmer Low to Extra high.

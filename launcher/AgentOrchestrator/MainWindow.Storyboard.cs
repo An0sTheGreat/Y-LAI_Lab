@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -53,6 +54,8 @@ public partial class MainWindow
     private TextBox _sbIdea = null!, _sbOriginal = null!, _sbLook = null!;
     private ComboBox _sbWriter = null!, _sbLength = null!, _sbAspect = null!, _sbRes = null!;
     private Button _sbWrite = null!, _sbPaint = null!, _sbSend = null!, _sbCancel = null!, _sbClearPicture = null!, _sbPrev = null!, _sbNext = null!;
+    private Button _sbIdentity = null!; // shown once a paint found Krea 2's identity LoRA missing, until it is there
+    private string _sbIdentityFolder = ""; // where it belongs: the recipe's LoRA folder
     private Image _sbThumb = null!;
     private TextBlock _sbStatus = null!, _sbShape = null!, _sbWho = null!, _sbRange = null!, _sbEmpty = null!;
     private Grid _sbShots = null!, _sbRoot = null!;
@@ -157,6 +160,9 @@ public partial class MainWindow
         _sbWrite = BoardButton("Write the shots", "StoryboardWrite", () => BoardToast(BoardWrite()), primary: true);
         _sbPaint = BoardButton("Paint the stills", "StoryboardPaint", () => BoardToast(BoardPaintAll()), primary: true);
         _sbCancel = BoardButton("Cancel", "StoryboardCancel", CancelBoard);
+        _sbIdentity = BoardButton($"Get the character reference ({ImageGen.IdentityLora.Size / (1 << 20)} MB)", "StoryboardIdentity", () => Forget(GetIdentityAsync()));
+        _sbIdentity.ToolTip = "A LoRA that lets Krea 2 paint your first frame's people again in every shot. Without it they are painted from their description.";
+        _sbIdentity.Visibility = Visibility.Collapsed;
         _sbStatus = BoardMuted("Paint the stills unlocks once the shots are written.");
         (_sbStatus.Tag, _sbStatus.VerticalAlignment) = ("StoryboardStatus", VerticalAlignment.Center);
         DockPanel.SetDock(_sbCancel, Dock.Right);
@@ -167,7 +173,7 @@ public partial class MainWindow
                 row.Children.Add(child);
             return row;
         }
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 6), Children = { _sbWrite, _sbPaint } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 6), Children = { _sbIdentity, _sbWrite, _sbPaint } };
         var star = new GridLength(1, GridUnitType.Star);
         var ideaRows = BoardRows(
             (GridLength.Auto, BoardMuted("What should happen? Your own words are fine.")),
@@ -796,6 +802,30 @@ public partial class MainWindow
         }
     }
 
+    // The identity LoRA from Hugging Face into the folder sd-server takes the recipe's LoRAs from (it loads none from elsewhere).
+    private async Task GetIdentityAsync()
+    {
+        var file = ImageGen.IdentityLora;
+        _sbIdentity.IsEnabled = false;
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("AgentOrchestrator");
+            var progress = new Progress<HubProgress>(p => _sbStatus.Text = $"Getting the character reference… {p.DoneBytes >> 20} of {file.Size >> 20} MB");
+            await new HubDownloader(http, ImageGen.ModelsRoot, HubLayout.Flat, HubDownloader.EnvToken()).DownloadAsync(file.Repo, "main", [new HubDownloadFile(file.Path, file.Size)], progress, CancellationToken.None);
+            Directory.CreateDirectory(_sbIdentityFolder);
+            File.Move(ImageGen.LocalPath(ImageGen.ModelsRoot, file), Path.Combine(_sbIdentityFolder, file.Path), overwrite: true);
+            _sbIdentity.Visibility = Visibility.Collapsed;
+            _sbStatus.Text = "The character reference is here: Paint the stills again to use it.";
+        }
+        catch (Exception x) // a download can fail in as many ways as the network and the disk can; the button stays for another try
+        {
+            Log($"Storyboard: the character reference couldn't be downloaded: {x.Message}");
+            _sbStatus.Text = "The character reference couldn't be downloaded: " + x.Message;
+        }
+        finally { _sbIdentity.IsEnabled = true; }
+    }
+
     private async Task PaintShotAsync(BoardJob job, ImageSettings page, int multiple, CancellationToken ct)
     {
         var s = job.Shot;
@@ -812,9 +842,11 @@ public partial class MainWindow
         if (s.Refer && s.Index > 0) // the first frame's people, painted again in this shot
         {
             var recipe = ImageGen.Recipe(run.RecipeId);
-            var why = !File.Exists(_board[0].Still) ? "shot 1 has no picture yet" : ImageGen.WithReference(run, _board[0].Still,
-                ImageGen.LoraFolder(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id)));
+            var loras = ImageGen.LoraFolder(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id));
+            var why = !File.Exists(_board[0].Still) ? "shot 1 has no picture yet" : ImageGen.WithReference(run, _board[0].Still, loras);
             s.Note = why.Length > 0 ? $"Painted from its text alone: {why}" : "";
+            if (why == ImageGen.NoIdentityLora && loras is not null)
+                (_sbIdentityFolder, _sbIdentity.Visibility) = (loras, Visibility.Visible);
         }
         _sbJob = job;
         var before = s.Still;
