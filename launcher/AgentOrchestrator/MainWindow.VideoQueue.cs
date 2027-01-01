@@ -381,6 +381,7 @@ public partial class MainWindow
                                 var (pw, ph) = ImageMetadata.PixelSize(scene.Pictures[0].Path);
                                 if (pw == 0)
                                     throw new ComfyException("The storyboard's first picture couldn't be read.");
+                                await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)); // the phone can start one before the Video page was ever opened
                                 var (w, h) = VideoGen.SceneSize(pw, ph, VideoGen.FitMegapixels(job.Megapixels, job.Seconds, VideoTotalGb()));
                                 (job, size, frame) = (job with { Scene = scene with { Width = w, Height = h } }, $" · {w}×{h}", null);
                                 Log($"Video: the storyboard renders at {w}x{h} ({job.Megapixels:0.00} MP picked)");
