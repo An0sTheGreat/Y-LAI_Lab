@@ -66,8 +66,8 @@ internal sealed record VideoJob(string Prompt, string Negative, string? FirstFra
 internal sealed record VideoShot(int Seconds, string Prompt, bool Cut = false, string? Picture = null, double At = 0, string Before = "");
 // A storyboard, or the part of it that fits one H3 render (VideoJob.Scene, Parts): the engine's prompt for it (orchestrator.h3_scene), its pictures
 // named "<Picture shot2>", and those pictures. Width, Height: the render's size, set when it starts.
-internal sealed record VideoScene(string Prompt, IReadOnlyList<ScenePicture> Pictures, int Width = 0, int Height = 0, int Seconds = 0);
-// Name: "first", "cast1", "shot2", "end"; At: seconds into the render where it is pinned (null: a reference only, a character's crop);
+internal sealed record VideoScene(string Prompt, IReadOnlyList<ScenePicture> Pictures, int Width = 0, int Height = 0, int Seconds = 0, int Most = 0);
+// Most: this cut is for a card that holds renders of that many seconds (orchestrator.storyboard_scenes). Name: "first", "cast1", "shot2", "end"; At: seconds into the render where it is pinned (null: a reference only, a character's crop);
 // Into: how far into its shot that is, 0 on the cut.
 internal sealed record ScenePicture(string Name, string Path, double? At = null, double Into = 0);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
@@ -190,25 +190,26 @@ internal static class VideoGen
         [.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt, ["cut"] = x.Cut, ["picture"] = x.Picture, ["at"] = x.At, ["before"] = x.Before })];
 
     // The Storyboard tab's Send: its shots and stills in `folder` as a video's sidecar and shots file, so SavedPlan finds them by prompt.
-    public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots, IReadOnlyList<VideoScene>? scenes = null)
+    public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots, IReadOnlyList<VideoScene>? scenes = null, string aspect = "")
     {
         Directory.CreateDirectory(folder);
         var name = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
         var indented = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
         File.WriteAllText(Path.Combine(folder, name + "-shots.json"), ShotsJson(shots).ToJsonString(indented));
-        var side = new JsonObject { ["prompt"] = prompt, ["seconds"] = seconds, ["shots"] = name + "-shots.json" };
+        var side = new JsonObject { ["prompt"] = prompt, ["seconds"] = seconds, ["shots"] = name + "-shots.json", ["aspect"] = aspect };
         if (scenes is { Count: > 0 })
             side["scenes"] = new JsonArray([.. scenes.Select(scene => new JsonObject
             {
-                ["prompt"] = scene.Prompt, ["seconds"] = scene.Seconds,
+                ["prompt"] = scene.Prompt, ["seconds"] = scene.Seconds, ["most"] = scene.Most,
                 ["pictures"] = new JsonArray([.. scene.Pictures.Select(p => new JsonObject { ["name"] = p.Name, ["path"] = p.Path, ["at"] = p.At, ["into"] = p.Into })]),
             })]);
         File.WriteAllText(Path.Combine(folder, name + ".json"), side.ToJsonString(indented));
         return Path.Combine(folder, name + ".json");
     }
 
-    // The newest storyboard's renders for this prompt and length, one unless it was too long or too fine for the card; null without one, or once one of its pictures is gone.
-    internal static List<VideoScene>? SavedScenes(string folder, string prompt, int seconds)
+    // The newest storyboard's renders for this prompt and length, cut for a card that holds `most` seconds at once (ScenePartSeconds): one unless it is
+    // too long or too fine. null without one, or once one of its pictures is gone. film: one painted for this job's first frame, or its shape.
+    internal static List<VideoScene>? SavedScenes(string folder, string prompt, int seconds, int most, VideoJob? film = null)
     {
         if (!Directory.Exists(folder))
             return null;
@@ -220,7 +221,11 @@ internal static class VideoGen
                 if (o["scenes"] is not JsonArray { Count: > 0 } all)
                     return null; // the newest one for it is rendered shot by shot
                 var scenes = all.Select(s => new VideoScene((string)s!["prompt"]!, [.. s["pictures"]!.AsArray().Select(p => new ScenePicture((string)p!["name"]!, (string)p["path"]!, (double?)p["at"], (double?)p["into"] ?? 0))],
-                    Seconds: (int)s["seconds"]!)).ToList();
+                    Seconds: (int)s["seconds"]!, Most: (int)s["most"]!)).ToList();
+                if (film is not null && (film.FirstFrame is { Length: > 0 } own ? scenes[0].Pictures[0].Path != own : (string?)o["aspect"] != film.Aspect))
+                    continue;
+                var cut = scenes.Select(s => s.Most).Where(m => m <= most).DefaultIfEmpty(scenes.Min(s => s.Most)).Max();
+                scenes = scenes.Where(s => s.Most == cut).ToList();
                 return scenes.SelectMany(s => s.Pictures).All(p => File.Exists(p.Path)) ? scenes : null;
             }
             catch (Exception x) when (x is IOException or JsonException or InvalidOperationException or FormatException or NullReferenceException) { } // a shots file
@@ -738,13 +743,17 @@ internal static class VideoGen
             // a scene is kept with its storyboard, for the one-pass render; gone once one of its pictures is
             var end = Path.Combine(plans, "end.png");
             File.WriteAllBytes(end, [1]);
-            SaveStoryboard(Path.Combine(plans, "one-pass"), "a hill", 10, [new(10, "one")], [new("the scene", [new("first", still, 0), new("cast1", still)], Seconds: 4), new("its end", [new("end", end, 10), new("shot2", still, 6.5, 0.5)], Seconds: 6)]);
-            Check(SavedScenes(Path.Combine(plans, "one-pass"), "a hill", 10) is [{ Prompt: "the scene", Seconds: 4, Pictures: [{ Name: "first", At: 0.0 }, { Name: "cast1", At: null }] },
+            SaveStoryboard(Path.Combine(plans, "one-pass"), "a hill", 10, [new(10, "one")], [new("the scene", [new("first", still, 0), new("cast1", still)], Seconds: 4, Most: 8), new("its end", [new("end", end, 10), new("shot2", still, 6.5, 0.5)], Seconds: 6, Most: 8),
+                new("whole", [new("first", still, 0)], Seconds: 10, Most: 10)], "9:16");
+            List<VideoScene>? Saved(int seconds, int most, string? first = null, string aspect = "9:16") => SavedScenes(Path.Combine(plans, "one-pass"), "a hill", seconds, most, new("a hill", "", first, seconds, 24, 1, aspect, 1.0));
+            Check(Saved(10, 20) is [{ Prompt: "whole" }] && Saved(10, 10) is [{ Prompt: "whole" }] && Saved(10, 9)?.Count == 2 && Saved(10, 5)?.Count == 2, "scenes: the cut the card needs at the Quality picked now");
+            Check(Saved(10, 20, still) is not null && Saved(10, 20, end) is null && Saved(10, 20, null, "16:9") is null, "a film is used again only for its own first frame, or its shape");
+            Check(SavedScenes(Path.Combine(plans, "one-pass"), "a hill", 10, 8) is [{ Prompt: "the scene", Seconds: 4, Pictures: [{ Name: "first", At: 0.0 }, { Name: "cast1", At: null }] },
                     { Seconds: 6, Pictures: [{ Name: "end", At: 10.0 }, { At: 6.5, Into: 0.5 }] } kept] && kept.Pictures[0].Path == end
-                && SavedScenes(Path.Combine(plans, "one-pass"), "a hill", 12) is null && SavedScenes(Path.Combine(plans, "storyboards"), "a joust", 10) is null, "scene: saved and read back with its storyboard");
+                && SavedScenes(Path.Combine(plans, "one-pass"), "a hill", 12, 20) is null && SavedScenes(Path.Combine(plans, "storyboards"), "a joust", 10, 20) is null, "scene: saved and read back with its storyboard");
             Check(SavedPlan(Path.Combine(plans, "one-pass"), "a hill", 10, BoardShotMin, least: 1) is [{ Seconds: 10 }] && SavedPlan(Path.Combine(plans, "one-pass"), "a hill", 10, BoardShotMin) is null, "storyboard: one shot is a storyboard too");
             File.Delete(end);
-            Check(SavedScenes(Path.Combine(plans, "one-pass"), "a hill", 10) is null, "scene: none when one of its pictures is gone");
+            Check(SavedScenes(Path.Combine(plans, "one-pass"), "a hill", 10, 8) is null, "scene: none when one of its pictures is gone");
             var cutPrompt = "<Picture 2> is the first frame of [Shot 1].\n<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.\n"
                 + "The shot begins from <Picture 2>; <Picture 1> only shows how <Subject 1> looks. He lunges.";
             var placed = PlaceStill(cutPrompt, 1.5, "He stands far back.");

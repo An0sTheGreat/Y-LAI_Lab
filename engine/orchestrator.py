@@ -5323,6 +5323,9 @@ def storyboard_shots(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return h3_shots(json.dumps({**plan, "shots": items}), [{"seconds": s["seconds"]} for s in items], "reference", board=True)
 
 
+SCENE_PART_MIN = 8  # seconds: a film isn't cut into shorter renders than this for a finer picture (VideoGen.ScenePartSeconds)
+
+
 def scene_parts(lengths: list[int], most: int) -> list[tuple[int, int]]:
     """The shots (their seconds) as the fewest runs (from, to) of at most `most` seconds, as even as they come: each run is one render, and
     they meet at a cut. A shot longer than that is a run of its own."""
@@ -5335,19 +5338,23 @@ def scene_parts(lengths: list[int], most: int) -> list[tuple[int, int]]:
     return []
 
 
-def storyboard_scenes(plan: dict[str, Any], most: int) -> list[dict[str, Any]]:
-    """The storyboard as its renders: one H3 prompt (h3_scene) for each run of shots (scene_parts), "from" its first shot. The last one
-    runs into the ending."""
-    lengths = [s["seconds"] for s in plan["shots"]]
-    parts = scene_parts(lengths, min(most, VIDEO_MAX_SECONDS))
-    made = []
-    for k, (a, b) in enumerate(parts):
-        last = k == len(parts) - 1
-        music = [plan["music"]] if plan["music"] else []
-        if music and len(parts) > 1:  # each render draws its own sound: the joins are in the middle of the score, not at its start or end
-            music += ["The score is already playing as this part starts."] * (k > 0) + ["It is unfinished and goes on after this part."] * (not last)
-        made.append({"from": a, "shots": b - a, "seconds": sum(lengths[a:b]),
-                     "prompt": h3_scene({**plan, "shots": plan["shots"][a:b], "music": " ".join(music)}, ending=last and bool(plan["ending"]["picture"]))})
+def storyboard_scenes(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The storyboard as its renders, in every way it may have to be cut: one H3 prompt (h3_scene) for each run of shots (scene_parts), "from"
+    its first shot. "most": the cut for a card that holds that many seconds or more, up to the next one; the Quality picked when it is
+    filmed decides (VideoGen.SavedScenes). The last render of a cut runs into the ending."""
+    lengths, made, before = [s["seconds"] for s in plan["shots"]], [], None
+    for most in range(SCENE_PART_MIN, VIDEO_MAX_SECONDS + 1):
+        parts = scene_parts(lengths, most)
+        if parts == before:
+            continue
+        before = parts
+        for k, (a, b) in enumerate(parts):
+            last = k == len(parts) - 1
+            music = [plan["music"]] if plan["music"] else []
+            if music and len(parts) > 1:  # each render draws its own sound: the joins are in the middle of the score, not at its start or end
+                music += ["The score is already playing as this part starts."] * (k > 0) + ["It is unfinished and goes on after this part."] * (not last)
+            made.append({"most": most, "from": a, "shots": b - a, "seconds": sum(lengths[a:b]),
+                         "prompt": h3_scene({**plan, "shots": plan["shots"][a:b], "music": " ".join(music)}, ending=last and bool(plan["ending"]["picture"]))})
     return made
 
 
@@ -5355,11 +5362,11 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
     """The Storyboard tab's plan, in one request to the writer, shown the picture the video starts on ("picture", a data URL) when its
     model can see: the scene as one H3 prompt, each shot with its own, and a picture prompt for each shot's opening and the ending. "look"
     is the prompt that made the picture: its style, looks and <lora:> tags are kept. With "has_picture" the first shot gets no picture
-    prompt: it starts on the user's. "most": the longest part one render may hold (storyboard_scenes). A plan that can't be used is asked for again (PLAN_TRIES), then its seconds are made to fit."""
+    prompt: it starts on the user's. A plan that can't be used is asked for again (PLAN_TRIES), then its seconds are made to fit."""
     idea, seconds, made_by = str(request.get("idea") or "").strip(), int(request.get("seconds") or 20), str(request.get("look") or "").strip()
     if not idea:
         raise WorkflowError("say what the video should show")
-    own, picture, most = bool(request.get("has_picture")), str(request.get("picture") or ""), int(request.get("most") or VIDEO_MAX_SECONDS)
+    own, picture = bool(request.get("has_picture")), str(request.get("picture") or "")
     sees = bool(picture) and not vision_problem(config, role)
     ask = storyboard_model(config, role)
     words = f"ORIGINAL PROMPT:\n{LORA_TAG.sub('', made_by)}\n\n" * bool(made_by) + f"THE USER'S IDEA:\n{idea}"
@@ -5394,7 +5401,7 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
     shots = [{**made, "cut": k > 0, "camera": s["camera"], "action": s["action"], "summary": s["summary"], **scene_reference(plan, s), "still_at": 0.0,
               "picture": "" if own and not k else scene_picture(plan, look, k)} for k, (s, made) in enumerate(zip(plan["shots"], storyboard_shots(plan)))]
     ending = plan["ending"]
-    return {"look": look, "plan": plan, "scenes": storyboard_scenes(plan, most), "saw_picture": sees, "shots": shots,
+    return {"look": look, "plan": plan, "scenes": storyboard_scenes(plan), "saw_picture": sees, "shots": shots,
             "video_prompt": "\n".join(f"Shot {k} ({s['seconds']} s), {s['framing'].rstrip('.')}: {spoken(s['action'])}" for k, s in enumerate(plan["shots"], 1)),
             **({"ending": {"camera": ending["camera"], **scene_reference(plan, ending), "picture": scene_picture(plan, look, len(shots))}} if ending["picture"] else {})}
 
@@ -5423,7 +5430,7 @@ def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any])
             bare = lambda name: str(name).strip().lower().removeprefix("the ")  # a model answers "robot" for "the robot"
             found = {bare(n): picture_box(b) for n, b in said["boxes"].items()}
             plan["cast"] = [{**c, **({"box": box} if (box := found.get(bare(c["name"]))) else {})} for c in plan["cast"]]
-            made = {"plan": plan, "scenes": storyboard_scenes(plan, int(request.get("most") or VIDEO_MAX_SECONDS))}
+            made = {"plan": plan, "scenes": storyboard_scenes(plan)}
     return {"checks": checks, **made}
 
 
@@ -5453,7 +5460,7 @@ def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]
     shot["action"] = read["shots"][0]["action"]
     look = str(change.get("look") or "").strip() or plan["look"]
     plan["look"] = LORA_TAG.sub("", look).strip()
-    return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scenes": storyboard_scenes(plan, int(request.get("most") or VIDEO_MAX_SECONDS)),
+    return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scenes": storyboard_scenes(plan),
             **scene_reference(plan, part), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
 
 
@@ -7152,7 +7159,7 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[
         return [], {}, NO_VIDEO_NOTE if users and VIDEO_ASKED.search(message_text(users[-1].get("content"))) else ""
     film = bool(gen.get("film"))  # the app directs it: it writes the shots, paints and checks their pictures, and renders them in one pass
     split = bool(gen.get("split")) and splitter is not None and not film
-    top = min(int(gen.get("max_seconds") or VIDEO_MAX_SECONDS), VIDEO_MAX_SPLIT_SECONDS if split else VIDEO_MAX_SECONDS)
+    top = min(int(gen.get("max_seconds") or VIDEO_MAX_SECONDS), VIDEO_MAX_SPLIT_SECONDS if split or film else VIDEO_MAX_SECONDS)
     default = int(gen.get("seconds") or 10)
     model = gen.get("model") or "LTX 2.5"
     tool = function_tool("generate_video", f"Make a short video for the user with {model}; the user sees it beside the chat. It takes minutes. "
@@ -7177,7 +7184,7 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[
         seconds = min(max(int(default if duration is None else duration), 1), top)
         shots = splitter(str(prompt), seconds, int(gen.get("fps") or 24)) if split else []
         extra: dict[str, Any] = {"shots": shots} if len(shots) > 1 else {}
-        if not extra:
+        if not extra and not film:
             seconds = min(seconds, VIDEO_MAX_SECONDS)  # one shot: the GPU's limit
         unload_models()  # the video model renders on this PC's GPU: the chat model leaves it until code_loop loads it again
         answer = launcher_call("video", prompt=str(prompt), negative=str(negative or ""), image=str(image or ""), seconds=seconds,

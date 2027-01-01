@@ -493,7 +493,7 @@ public partial class MainWindow
             var seconds = ev.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var sn) ? sn : _settings.VideoGen.Seconds;
             var (image, aspect) = (Str(ev, "image"), Str(ev, "aspect"));
             var shots = ReadShots(ev);
-            seconds = shots is null ? Math.Min(seconds, VideoGen.MaxSeconds) : Math.Min(shots.Sum(x => x.Seconds), VideoGen.MaxSplitSeconds);
+            seconds = shots is null ? Math.Min(seconds, ChatsFilm ? VideoGen.MaxSplitSeconds : VideoGen.MaxSeconds) : Math.Min(shots.Sum(x => x.Seconds), VideoGen.MaxSplitSeconds);
             var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9", _settings.VideoGen.Megapixels,
                 Shots: shots);
             if (reply is not null)

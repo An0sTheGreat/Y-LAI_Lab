@@ -3142,7 +3142,9 @@ class ChatTests(unittest.TestCase):
         self.assertTrue(made["shots"][1]["picture"].endswith("<lora:style:1>"))
         self.assertEqual((made["ending"]["refer"], made["saw_picture"]), (False, True))
         self.assertIn("the whole lighthouse", made["ending"]["picture"])
-        self.assertEqual(made["scenes"], [{"from": 0, "shots": 4, "seconds": 20, "prompt": orchestrator.h3_scene(made["plan"])}])
+        self.assertEqual([{"most": m, "from": a, "shots": n, "seconds": s} for m, a, n, s in ((8, 0, 1, 6), (8, 1, 2, 8), (8, 3, 1, 6), (10, 0, 2, 10), (10, 2, 2, 10), (20, 0, 4, 20))]
+                         , [{k: v for k, v in s.items() if k != "prompt"} for s in made["scenes"]])  # every way to cut it, by the longest part the card may hold
+        self.assertEqual(made["scenes"][-1]["prompt"], orchestrator.h3_scene(made["plan"]))
         self.assertIn('Shot 4 (6 s), Close-up of the keeper: She smiles. The keeper, in a low voice, says: "Welcome home."', made["video_prompt"])
 
     def test_storyboard_paints_the_first_shot_too_without_a_picture(self):
@@ -3186,7 +3188,7 @@ class ChatTests(unittest.TestCase):
         with self._board_writer({"faults": [], "boxes": {"Keeper": [250, 100, 600, 980], "a ghost": [0, 0, 1, 1]}}) as asked:
             made = orchestrator.storyboard_check({}, "planner", request)
         self.assertEqual(made["plan"]["cast"][0]["box"], [0.25, 0.1, 0.6, 0.98])  # a local model's thousandths
-        self.assertIn("<Picture cast1>", made["scenes"][0]["prompt"])
+        self.assertIn("<Picture cast1>", made["scenes"][-1]["prompt"])
         self.assertEqual(sum(p["type"] == "image_url" for p in asked[0][-1]["content"]), 1)
 
     def test_storyboard_model_caps_a_local_models_thinking(self):
@@ -3263,8 +3265,9 @@ class ChatTests(unittest.TestCase):
         long = {**self.KEEPER, "shots": [{**s, "seconds": n} for s, n in zip(self.KEEPER["shots"], (8, 7, 8, 7))]}
         with self._board_writer(long):
             made = orchestrator.storyboard_write({}, "planner", {**self.BOARD, "seconds": 30})
-        self.assertEqual([(s["from"], s["shots"], s["seconds"]) for s in made["scenes"]], [(0, 2, 15), (2, 2, 15)])
-        one, two = (s["prompt"] for s in made["scenes"])
+        last = [s for s in made["scenes"] if s["most"] == made["scenes"][-1]["most"]]
+        self.assertEqual([(s["most"], s["from"], s["shots"], s["seconds"]) for s in last], [(15, 0, 2, 15), (15, 2, 2, 15)])
+        one, two = (s["prompt"] for s in last)
         self.assertIn("one 15-second scene in 2 shots", two)
         self.assertIn("<Picture first> is the first frame of [Shot 1].", two)  # shot 3's own picture opens the second part
         self.assertIn("[Shot 2] At 00:08.000, the shot cuts to close-up", two)
@@ -3277,8 +3280,6 @@ class ChatTests(unittest.TestCase):
             self.assertIn("<Picture 2> is the first frame of [Shot 1].", shot["prompt"])  # the lines VideoGen.PlaceStill rewords
             self.assertIn("<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.", shot["prompt"])
             self.assertIn(framing, shot["prompt"])
-        with self._board_writer(self.KEEPER):  # a finer picture: what fits the card at that size is shorter
-            self.assertEqual(len(orchestrator.storyboard_write({}, "planner", {**self.BOARD, "most": 10})["scenes"]), 2)
 
     def test_storyboard_revise_rebuilds_the_scene(self):
         plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
@@ -3288,8 +3289,8 @@ class ChatTests(unittest.TestCase):
         self.assertIn("she kneels", asked[0][-1]["content"])
         self.assertEqual((made["camera"], made["action"], made["refer"]), ("side view", "The keeper kneels and lights the lamp.", True))
         self.assertTrue(made["picture"].startswith("Gouache. Side view. The keeper kneels."))
-        self.assertIn("<Subject 1> kneels and lights the lamp.", made["scenes"][0]["prompt"])
-        self.assertIn("\nGouache, with fluid motion", made["scenes"][0]["prompt"])  # the Look as the user left it, without its tags
+        self.assertIn("<Subject 1> kneels and lights the lamp.", made["scenes"][-1]["prompt"])
+        self.assertIn("\nGouache, with fluid motion", made["scenes"][-1]["prompt"])  # the Look as the user left it, without its tags
         self.assertIn("kneels", made["prompt"])
         self.assertEqual(made["plan"]["shots"][1]["place"], "A dark glass lamp room")  # left out of the reply: as it was
         with self._board_writer({"camera": "from above", "picture": "The lighthouse from above"}):
@@ -3471,7 +3472,7 @@ class ChatTests(unittest.TestCase):
                                                               lambda *a: self.fail("the app plans a film"))
         with patch.object(orchestrator, "unload_models", lambda: None), patch.object(orchestrator, "launcher_call", lambda e, **d: sent.append(d) or {"result": "ok"}):
             handlers["generate_video"]("a fox", duration=99)
-        self.assertEqual(sent[0]["seconds"], 20)  # one render
+        self.assertEqual(sent[0]["seconds"], 30)  # the app films a long one in parts
         self.assertNotIn("shots", sent[0])
         self.assertIn("in the user's own words", tools[0]["function"]["parameters"]["properties"]["prompt"]["description"])
         self.assertNotIn("Write the prompt yourself", note)

@@ -440,8 +440,6 @@ public partial class MainWindow
     {
         var writer = (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? "planner";
         request["worker"] = WriterWire(writer);
-        await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes));
-        request["most"] = VideoGen.ScenePartSeconds(_settings.VideoGen.Megapixels, VideoTotalGb());
         var gated = false;
         _plans++;
         try
@@ -922,9 +920,9 @@ public partial class MainWindow
         return null;
     }
 
-    private void SaveBoard(string folder, string prompt) => VideoGen.SaveStoryboard(folder, prompt, _board.Sum(s => s.Seconds),
+    private void SaveBoard(string folder, string prompt, string aspect = "") => VideoGen.SaveStoryboard(folder, prompt, _board.Sum(s => s.Seconds),
         [.. _board.Where(s => !s.End).Select(s => new VideoShot(s.Seconds, s.Prompt, s.Index > 0, s.Index > 0 ? s.Still : null, s.Index > 0 ? s.At : 0, s.Index > 0 ? s.Before : ""))],
-        BoardScenes());
+        BoardScenes(), aspect);
 
     // The board's renders (VideoGen.SavedScenes): the part's first frame, each character cut out of it where the writer saw them, every later
     // shot's picture on its cut (or further in, "Picture at"), and the ending. null for a board from before this. Another picture
@@ -949,7 +947,7 @@ public partial class MainWindow
             }
             if (_board.ElementAtOrDefault(from + count) is { End: true } end)
                 pictures.Add(new("end", end.Still, cut));
-            made.Add(new((string)part["prompt"]!, pictures, Seconds: (int)part["seconds"]!));
+            made.Add(new((string)part["prompt"]!, pictures, Seconds: (int)part["seconds"]!, Most: (int)part["most"]!));
         }
         return made;
     }
@@ -1424,7 +1422,7 @@ public partial class MainWindow
             report += $"status: {_sbStatus.Text}\nsaved plan for Video Generation: {kept?.Count ?? 0} shots\nsend enabled: {_sbSend.IsEnabled}\n";
         }
         string Scene() => BoardScenes() is [var scene, ..] scenes
-            ? $"scene: {scenes.Count} part, {scene.Pictures.Count} pictures, pins {string.Join(" ", scene.Pictures.Where(p => p.At is not null).Select(p => FormattableString.Invariant($"{p.At}")))}\n" : "scene: none\n";
+            ? $"scene: {scenes.Count} ways, {scene.Pictures.Count} pictures, pins {string.Join(" ", scene.Pictures.Where(p => p.At is not null).Select(p => FormattableString.Invariant($"{p.At}")))}\n" : "scene: none\n";
         if (_board.Count > 1 && _board.All(s => File.Exists(s.Still))) // the one-pass render's pictures; another first frame has no characters cut out of it
             report += Scene() + $"another picture on shot 1: {BoardSetStill(0, _board[0].Still)} | {Scene()}";
         if (_board.Count > 1) // a dropped picture, then the board saved and read back into a new page

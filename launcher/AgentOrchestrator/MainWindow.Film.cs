@@ -55,7 +55,7 @@ public partial class MainWindow
             await PaintCheckedAsync([.. _board.Where(s => !s.Own)], ct);
             if (_board.FirstOrDefault(s => !File.Exists(s.Still)) is { } bare)
                 throw new ComfyException($"{BoardName(bare)}: {(bare.Failed.Length > 0 ? bare.Failed : "its picture wasn't painted")}");
-            SaveBoard(VideoGen.FilmsFolder, job.Prompt);
+            SaveBoard(VideoGen.FilmsFolder, job.Prompt, _board[0].Own ? "" : job.Aspect);
             _sbStatus.Text = "Filmed from the Video tab. Change a shot here and send it to film it again.";
             return job with { FirstFrame = _board[0].Still };
         }

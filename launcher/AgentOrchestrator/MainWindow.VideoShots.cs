@@ -51,20 +51,21 @@ public partial class MainWindow
         }
         if (split && h3 && H3ReferenceInstalled()) // the Storyboard tab's plan for this prompt, even when planning again; without one it is directed as a film
         {
-            var boards = VideoGen.StoryboardsFolder;
+            await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)); // the phone can start one before the Video page was ever opened
+            var (boards, most) = (VideoGen.StoryboardsFolder, VideoGen.ScenePartSeconds(job.Megapixels, VideoTotalGb()));
             if (job.FirstFrame is not { Length: > 0 } || VideoGen.SavedPlan(boards, job.Prompt, job.Seconds, VideoGen.BoardShotMin, least: 1) is null)
                 if (FilmRefusal() is { } refused)
                     Log($"Shots: not directed as a film: {refused}");
                 else
                 {
                     boards = VideoGen.FilmsFolder;
-                    if (replan || VideoGen.SavedScenes(boards, job.Prompt, job.Seconds) is null)
+                    if (replan || VideoGen.SavedScenes(boards, job.Prompt, job.Seconds, most, film: job) is null)
                     {
                         using var filming = CancellationTokenSource.CreateLinkedTokenSource(ct, _planCts.Token);
                         job = await FilmAsync(job, forChat, filming.Token);
                     }
                 }
-            if (VideoGen.SavedScenes(boards, job.Prompt, job.Seconds) is [var scene, .. var more])
+            if (VideoGen.SavedScenes(boards, job.Prompt, job.Seconds, most, boards == VideoGen.FilmsFolder ? job : null) is [var scene, .. var more])
             {
                 Log($"Shots: the Storyboard of this prompt in {(more.Count == 0 ? "one render" : $"{more.Count + 1} renders")}, with {scene.Pictures.Count + more.Sum(s => s.Pictures.Count)} pictures");
                 return await EnqueueVideo(job with { Scene = more.Count == 0 ? scene : null, Parts = more.Count == 0 ? null : [scene, .. more], FirstFrame = scene.Pictures[0].Path,
