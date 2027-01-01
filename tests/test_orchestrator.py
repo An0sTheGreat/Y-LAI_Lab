@@ -3213,7 +3213,10 @@ class ChatTests(unittest.TestCase):
         self.assertTrue(own["pictures"][0].endswith("<lora:style:1>"))
         self.assertIn(f"in <Picture cast1>: {orchestrator.OWN_LOOK}.", own["scenes"][-1]["prompt"])
         back = orchestrator.storyboard_recast({"recast": {"plan": own["plan"], "who": 1, "own": False, "look": "Gouache"}})
-        self.assertIn("The keeper: a stout old woman, grey curls under a purple cap", back["pictures"][0])
+        self.assertIn("The keeper: an old woman, a cream collar", back["pictures"][0])  # as this framing shows them, not the whole look
+        self.assertIn("in <Picture cast1>: a stout old woman", back["scenes"][-1]["prompt"])
+        again = orchestrator.storyboard_recast({"recast": {"plan": json.loads(json.dumps(plan)), "who": 1, "own": False}})  # painted again, never the user's
+        self.assertEqual(again["pictures"], [orchestrator.scene_picture(plan, plan["look"], k) for k in range(5)])
 
     def test_storyboard_model_caps_a_local_models_thinking(self):
         sent, loads = [], []

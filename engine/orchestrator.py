@@ -5467,14 +5467,15 @@ OWN_LOOK = "exactly as in their own picture, with the same face, hair, build and
 
 def storyboard_recast(request: dict[str, Any]) -> dict[str, Any]:
     """One of the cast by the user's own picture ("recast": the plan, "who" by number, "own", and the board's "look"): the writer's words for
-    them give way to it in every picture and scene prompt, which are made again. own false: the writer's words are back."""
+    them give way to it in every picture and scene prompt, which are made again. own false: the writer's words are back, in each shot its own."""
     change = request["recast"]
     plan, person = change["plan"], change["plan"]["cast"][int(change["who"]) - 1]
-    words = person.setdefault("words", person["look"])  # the writer's
-    person["look"] = OWN_LOOK if change["own"] else words
-    for part in (*plan["shots"], plan["ending"]):
-        if person["name"] in part["shown"]:
-            part["shown"][person["name"]] = person["look"]
+    name, written = person["name"], person.setdefault("written", {})  # the writer's words: "look", and by the shot's number
+    for key, words, at in (("look", person, "look"), *((str(k), part["shown"], name) for k, part in enumerate((*plan["shots"], plan["ending"])) if name in part["shown"])):
+        if change["own"] and words[at] != OWN_LOOK:
+            written[key], words[at] = words[at], OWN_LOOK
+        elif not change["own"] and words[at] == OWN_LOOK:
+            words[at] = written[key]
     return {"plan": plan, "scenes": storyboard_scenes(plan), "pictures": [scene_picture(plan, str(change.get("look") or plan["look"]), k) for k in range(len(plan["shots"]) + 1)]}
 
 

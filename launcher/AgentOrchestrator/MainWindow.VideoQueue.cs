@@ -319,7 +319,7 @@ public partial class MainWindow
         return srv;
     }
 
-    // One render on the run's ComfyUI. Ours can crash while it loads a model (an access violation, now and then): it is started again and the
+    // One render on the run's ComfyUI. Ours can crash (seen: an access violation while loading a model, on a PC with bad RAM): it is started again and the
     // render tried once more, so a film's story and pictures aren't lost to it.
     private async Task<string> RenderAsync(ComfyRunner runner, Func<ComfyServer, Task<string>> render, CancellationToken ct)
     {

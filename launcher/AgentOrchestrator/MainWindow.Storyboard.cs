@@ -597,7 +597,7 @@ public partial class MainWindow
             return "That picture couldn't be opened";
         _sbCast[who - 1].Still = path is null ? "" : KeepOwnPicture(path);
         ShowFaces();
-        Forget(RecastAsync(who, path is not null));
+        Forget(path is not null || _sbPlan?["cast"]?[who - 1]?["written"] is not null ? RecastAsync(who, path is not null) : PaintFacesShotsAsync(who));
         return null;
     }
 
@@ -623,7 +623,14 @@ public partial class MainWindow
             _sbWriting = false;
             MarkBoard();
         }
-        if (!own && _board.Where(s => !s.Own && !s.Dropped && s.People.Contains(who)).ToList() is { Count: > 0 } shots)
+        if (!own)
+            await PaintFacesShotsAsync(who);
+    }
+
+    private async Task PaintFacesShotsAsync(int who)
+    {
+        MarkBoard();
+        if (_board.Where(s => !s.Own && !s.Dropped && s.People.Contains(who)).ToList() is { Count: > 0 } shots)
             await PaintAllAsync(shots);
     }
 
