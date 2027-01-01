@@ -5086,12 +5086,14 @@ def h3_scene(plan: dict[str, Any], ending: bool = True) -> str:
     shots = plan["shots"]
     told = " ".join(f"{s['framing']} {s['action']}" for s in shots)  # only who these shots show or name: somebody kept for a later render isn't known to this one
     cast = [(k, c) for k, c in enumerate(plan["cast"], 1)
-            if any(c["name"] in s["in_view"] for s in shots) or re.search(rf"(?<!\w){re.escape(c['name'])}(?!\w)", told, re.I)]
+            if any(c["name"] in s["in_view"] for s in (*shots, *[plan["ending"]] * ending)) or re.search(rf"(?<!\w){re.escape(c['name'])}(?!\w)", told, re.I)]
     number = {c["name"]: n for n, (_, c) in enumerate(cast, 1)}
 
     def tag(text: str) -> str:  # people by their subject numbers, a longer name before one inside it
         for n in sorted(number, key=len, reverse=True):
             text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", f"<Subject {number[n]}>", text, flags=re.I)
+            speaker = re.escape(re.sub(r"^the ", "", n, flags=re.I))  # "KEEPER, in a low voice, says:" for the keeper
+            text = re.sub(rf"(?<![\w>]){speaker}(?=(?:,? in [^.<]*?)?,? says: <d>)", f"<Subject {number[n]}>", text, flags=re.I)
         return re.sub(r"<Subject (\d+)>((?:,? in [^.<]*?)?,? says: <d>)", r"<Subject \1> (S\1)\2", text)
     defs = [f"<Subject {number[c['name']]}> is {c['name']} in <Picture cast{k}>: {c['look'].rstrip('.')}." for k, c in cast]
     seen = {c["name"]: ", ".join(f"[Shot {k}]" for k, s in enumerate(shots, 1) if c["name"] in s["in_view"]) for _, c in cast}

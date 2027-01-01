@@ -3393,6 +3393,10 @@ class ChatTests(unittest.TestCase):
         two = {**self.KEEPER, "cast": [self.KEEPER["cast"][0], {"name": "the keeper's son", "look": "a tall boy"}]}
         two["shots"] = [{**self.KEEPER["shots"][0], "who": ["the keeper", "The keeper's son"], "action": "The keeper waves to the keeper's son."}, *self.KEEPER["shots"][1:]]
         self.assertIn("<Subject 1> waves to <Subject 2>.", orchestrator.h3_scene(orchestrator.scene_plan(json.dumps(two))))
+        said = {**self.KEEPER, "shots": [{**self.KEEPER["shots"][0], "action": "The keeper nods as she says: KEEPER, in a low voice, says: <d>[English] Come.</d>"}, *self.KEEPER["shots"][1:]]}
+        self.assertIn("<Subject 1> (S1), in a low voice, says: <d>[English] Come.</d>", orchestrator.h3_scene(orchestrator.scene_plan(json.dumps(said))))
+        late = {**self.KEEPER, "cast": [*self.KEEPER["cast"], {"name": "the sailor", "look": "a tall bearded man"}], "ending": {**self.KEEPER["ending"], "who": ["the sailor"]}}
+        self.assertIn("is the sailor in <Picture cast2>", orchestrator.h3_scene(orchestrator.scene_plan(json.dumps(late))))  # only the last picture shows him
         for nothing in ("no json", "{}", '{"shots": []}', '{"shots": [{"seconds": 5}]}'):
             self.assertEqual(orchestrator.scene_plan(nothing), {})
 
