@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 071520e — 2027-01-01
 ### Desktop App
 - One sentence is now enough for a film. With MiniMax H3 and "Direct longer videos" on (it was "Split long videos into shots"), Generate writes a small story with its shots and camera moves, paints a picture for each shot, looks at every picture and repaints a faulty one, and renders it all in one pass. It works with a local shot planner that has vision, so nothing leaves your PC.
 - Every character gets a picture of their own first, and each shot is painted from it, so faces and clothes stay the same from any side and with two people in the shot. They are on the Storyboard tab: drop your own picture on one to put a real design in the film.
