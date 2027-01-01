@@ -375,9 +375,19 @@ public partial class MainWindow
                             mp4 = await RenderShotsAsync(runner, srv, template, next, one.Token);
                         else
                         {
+                            var size = ""; // a storyboard in one pass: its size, in the status line
+                            if (job.Scene is { } scene)
+                            {
+                                var (pw, ph) = ImageMetadata.PixelSize(scene.Pictures[0].Path);
+                                if (pw == 0)
+                                    throw new ComfyException("The storyboard's first picture couldn't be read.");
+                                var (w, h) = VideoGen.SceneSize(pw, ph, VideoGen.FitMegapixels(job.Megapixels, job.Seconds, VideoTotalGb()));
+                                (job, size, frame) = (job with { Scene = scene with { Width = w, Height = h } }, $" · {w}×{h}", null);
+                                Log($"Video: the storyboard renders at {w}x{h} ({job.Megapixels:0.00} MP picked)");
+                            }
                             mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, Encoder = _settings.VideoGen.TextEncoder, Mode = _settings.VideoGen.Mode, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
-                                frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
-                                removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
+                                next.Job.FirstFrame is { Length: > 0 } start ? start : null, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step + size)), one.Token,
+                                removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)), pictures: job.Scene?.Pictures.Select(p => p.Path).ToList());
                             if (job.Sent.Length > 0) // the sidecar keeps the prompt as typed (the gallery, a reused plan) and H3's rewrite beside it
                                 StampSent(mp4, job);
                             if (next.OutFolder is null && _settings.VideoGen.OnTwos) // this PC's video: another PC's job keeps its own timing

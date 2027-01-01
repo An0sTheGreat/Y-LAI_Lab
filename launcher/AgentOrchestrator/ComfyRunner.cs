@@ -162,13 +162,14 @@ internal sealed class ComfyRunner(HttpClient http)
     // the job. Returns the mp4. removeCopies (another PC's video): ComfyUI's own output file and the uploaded frame are deleted after,
     // whatever the outcome; a folder not known is logged (log) and the copy stays.
     public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<(double Fraction, string Step)> progress, CancellationToken ct,
-        bool removeCopies = false, Action<string>? log = null, string? lastFrameTo = null, string? reference = null, string? overlapVideo = null)
+        bool removeCopies = false, Action<string>? log = null, string? lastFrameTo = null, string? reference = null, string? overlapVideo = null, IReadOnlyList<string>? pictures = null)
     {
         workflow = (JsonObject)workflow.DeepClone();
         var clientId = Guid.NewGuid().ToString("N");
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? watch = null;
         JsonNode? uploaded = null, file = null, still = null, referenced = null, overlapped = null;
+        var placed = new List<JsonNode>();
         async Task<JsonNode> Upload(string path, string node, string what, string input = "image") // into ComfyUI's input folder, its name into node's input
         {
             using var form = new MultipartFormDataContent();
@@ -181,8 +182,10 @@ internal sealed class ComfyRunner(HttpClient http)
         }
         try
         {
-            if (firstFrame is not null)
+            if (firstFrame is not null && workflow.ContainsKey("395")) // a scene's is among its pictures
                 uploaded = await Upload(firstFrame, "395", "the first frame").ConfigureAwait(false);
+            for (var i = 0; i < pictures?.Count; i++) // a storyboard in one pass (VideoJob.Scene)
+                placed.Add(await Upload(pictures[i], $"h3:pic{i}", "a picture of the storyboard").ConfigureAwait(false));
             if (reference is not null && workflow.ContainsKey("h3:ref")) // H3's split shots: the first frame again, as the character reference
                 referenced = await Upload(reference, "h3:ref", "the reference picture").ConfigureAwait(false);
             if (overlapVideo is not null && workflow.ContainsKey("h3:prev")) // H3's overlapping shots: the previous shot, its tail opening this one
@@ -242,6 +245,8 @@ internal sealed class ComfyRunner(HttpClient http)
                 Remove(srv.InputDir, uploaded, "the first frame");
                 Remove(srv.InputDir, referenced, "the reference picture");
                 Remove(srv.InputDir, overlapped, "the previous shot");
+                foreach (var one in placed)
+                    Remove(srv.InputDir, one, "a picture of the storyboard");
                 Remove(srv.OutputDir, file, "the video");
                 Remove(srv.OutputDir, still, "the last frame");
             }
@@ -430,6 +435,12 @@ internal sealed class ComfyRunner(HttpClient http)
                 Check(File.Exists(mp4) && mp4.EndsWith("-42.mp4") && Path.GetDirectoryName(mp4) == dir && File.ReadAllBytes(mp4).SequenceEqual(FakeComfy.Video), "render saves the mp4");
                 Check(File.Exists(Path.ChangeExtension(mp4, ".json")) && File.ReadAllText(Path.ChangeExtension(mp4, ".json")).Contains("a cat"), "render writes the sidecar");
                 Check((string?)fake.LastPrompt?["395"]?["inputs"]?["image"] == FakeComfy.UploadedName, "the prompt loads the uploaded first frame");
+
+                // a storyboard in one pass: each picture uploaded into its own node
+                var (calls, sceneJob) = (fake.Calls.Count, new VideoJob("a cat", "", frame, 10, 24, 43, "16:9", 1.0, VideoGen.MiniMaxH3, Scene: new("x", [new("first", frame, 0), new("end", frame, 10)], 960, 544)));
+                var scene = await runner.RenderAsync(srv, VideoGen.FillWorkflow(VideoGen.LoadTemplate(), sceneJob, null, "yl-video"), frame, dir, new Null<(double, string)>(), CancellationToken.None, pictures: [frame, frame]);
+                Check(fake.Calls.Skip(calls).Count(c => c == "/upload/image") == 2 && (string?)fake.LastPrompt?["h3:pic1"]?["inputs"]?["image"] == FakeComfy.UploadedName
+                    && File.ReadAllText(Path.ChangeExtension(scene, ".json")).Contains("frame.png"), "a scene's pictures are uploaded, its first frame kept in the sidecar");
 
                 // a shot of several: the last frame is saved too, the video still the mp4 output
                 var shotDir = Path.Combine(dir, "shot");

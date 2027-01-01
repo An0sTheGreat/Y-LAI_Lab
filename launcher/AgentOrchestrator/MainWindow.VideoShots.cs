@@ -49,11 +49,19 @@ public partial class MainWindow
             Log("Shots: the rewritten prompt reused from an earlier video with this prompt (Plan the shots again is off)");
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = sent }, forChat);
         }
-        if (split && h3 && H3ReferenceReady(job.FirstFrame is { Length: > 0 } ff ? ff : null)
-            && VideoGen.SavedPlan(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds, VideoGen.H3ShotMin) is { } board) // the Storyboard tab's plan for this prompt, even when planning again
+        if (split && h3 && H3ReferenceReady(job.FirstFrame is { Length: > 0 } ff ? ff : null)) // the Storyboard tab's plan for this prompt, even when planning again
         {
-            Log($"Shots: {board.Count} shots and {board.Count(x => x.Picture is not null)} stills from the Storyboard of this prompt");
-            return await EnqueueVideo(job with { Shots = board }, forChat);
+            if (job.Seconds <= VideoGen.MaxSeconds && VideoGen.SavedScene(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds) is { } scene)
+            {
+                Log($"Shots: the Storyboard of this prompt in one render, with {scene.Pictures.Count} pictures");
+                return await EnqueueVideo(job with { Scene = scene, Sent = VideoGen.ScenePrompt(scene) }, forChat);
+            }
+            if (VideoGen.SavedPlan(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds, VideoGen.BoardShotMin) is { } board)
+            {
+                Log($"Shots: the Storyboard of this prompt shot by shot ({(job.Seconds > VideoGen.MaxSeconds ? $"over {VideoGen.MaxSeconds} s" : "one of its pictures is gone, or it is from an older version")}): "
+                    + $"{board.Count} shots, {board.Count(x => x.Picture is not null)} stills");
+                return await EnqueueVideo(job with { Shots = board }, forChat);
+            }
         }
         if (split && !replan && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
                 _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin) is { } saved)

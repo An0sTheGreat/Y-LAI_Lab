@@ -57,13 +57,19 @@ public sealed class VideoGenSettings
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",
     double FrameStrength = VideoGen.FastStrength, int Compression = VideoGen.FastCompression, IReadOnlyList<VideoShot>? Shots = null,
-    string Encoder = "", string Mode = "", string Sent = ""); // Encoder: a text encoder's file name, "" = the model's recommended one; Mode: MiniMax H3's LoRA and steps
+    string Encoder = "", string Mode = "", string Sent = "", VideoScene? Scene = null); // Encoder: a text encoder's file name, "" = the model's recommended one; Mode: MiniMax H3's LoRA and steps
 // (H3Steps); Sent: a one-shot H3 video's prompt as the planner rewrote it into H3's own format (sent in Prompt's place; the sidecar keeps both)
 // One shot of a split video (MainWindow.VideoShots.cs): its length and its own prompt.
 // Cut: H3's reference build draws the shot fresh, the last shot's end frame only a reference (<Picture 2>), instead of overlapping it.
 // Picture: a storyboard's still of the cut shot's opening framing (the chat's storyboard tool), <Picture 2> in place of that frame.
 // At: seconds into the shot where its storyboard still lands (PlaceStill), 0 its first frame; Before: how the shot opens then.
 internal sealed record VideoShot(int Seconds, string Prompt, bool Cut = false, string? Picture = null, double At = 0, string Before = "");
+// A storyboard of at most MaxSeconds as one H3 render (VideoJob.Scene): the engine's prompt for it (orchestrator.h3_scene), its pictures
+// named "<Picture shot2>", and those pictures. Width, Height: the render's size, set when it starts.
+internal sealed record VideoScene(string Prompt, IReadOnlyList<ScenePicture> Pictures, int Width = 0, int Height = 0);
+// Name: "first", "cast1", "shot2", "end"; At: seconds into the video where it is pinned (null: a reference only, a character's crop);
+// Into: how far into its shot that is, 0 on the cut.
+internal sealed record ScenePicture(string Name, string Path, double? At = null, double Into = 0);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
 internal sealed record VideoModelFile(string Name, string Folder, long Size, string Repo = VideoGen.ModelRepo, string Revision = VideoGen.ModelRevision, string RepoDir = "");
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
@@ -163,6 +169,7 @@ internal static class VideoGen
     public static string H3StepsText(string mode) => H3Steps(mode, false) is var (lora, steps) && lora is null ? $"{steps} steps" : $"Turbo LoRA · {steps} steps";
     // Shots (SplitShots on): a video up to MaxSplitSeconds as shots of ShotMin..ShotMax s; one under SplitNeverUnder s is never split.
     public const int MaxSplitSeconds = 30, ShotMin = 3, ShotMax = 6, SplitNeverUnder = 6;
+    public const int BoardShotMin = 2; // a storyboard's shots (orchestrator.SCENE_SHOT_MIN): a cut inside one render can come sooner
     public const int H3ShotMin = 5; // MiniMax H3's planned shots (orchestrator.H3_SHOT_MIN): a camera move and a beat need 5 s
     // GPU memory a video needs = VramFixedGb + VramPerMpFrameGb * megapixels * frames. ComfyUI streams the weights, so the card always
     // looks full; what runs out is room for the frames. Measured on a 16 GB card (15.92 GiB) at 24 fps: megapixels x frames of 626
@@ -182,15 +189,76 @@ internal static class VideoGen
         [.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt, ["cut"] = x.Cut, ["picture"] = x.Picture, ["at"] = x.At, ["before"] = x.Before })];
 
     // The Storyboard tab's Send: its shots and stills in `folder` as a video's sidecar and shots file, so SavedPlan finds them by prompt.
-    public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots)
+    public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots, VideoScene? scene = null)
     {
         Directory.CreateDirectory(folder);
         var name = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
         var indented = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
         File.WriteAllText(Path.Combine(folder, name + "-shots.json"), ShotsJson(shots).ToJsonString(indented));
-        File.WriteAllText(Path.Combine(folder, name + ".json"), new JsonObject { ["prompt"] = prompt, ["seconds"] = seconds, ["shots"] = name + "-shots.json" }.ToJsonString(indented));
+        var side = new JsonObject { ["prompt"] = prompt, ["seconds"] = seconds, ["shots"] = name + "-shots.json" };
+        if (scene is not null)
+            side["scene"] = new JsonObject
+            {
+                ["prompt"] = scene.Prompt,
+                ["pictures"] = new JsonArray([.. scene.Pictures.Select(p => new JsonObject { ["name"] = p.Name, ["path"] = p.Path, ["at"] = p.At, ["into"] = p.Into })]),
+            };
+        File.WriteAllText(Path.Combine(folder, name + ".json"), side.ToJsonString(indented));
         return Path.Combine(folder, name + ".json");
     }
+
+    // The newest storyboard's scene for this prompt and length, for the one-pass render; null without one, or once one of its pictures is gone.
+    internal static VideoScene? SavedScene(string folder, string prompt, int seconds)
+    {
+        if (!Directory.Exists(folder))
+            return null;
+        foreach (var side in new DirectoryInfo(folder).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc))
+            try
+            {
+                if (JsonNode.Parse(File.ReadAllText(side.FullName)) is not JsonObject o || (string?)o["prompt"] != prompt || (int?)o["seconds"] != seconds)
+                    continue;
+                if (o["scene"] is not JsonObject s)
+                    return null; // the newest one for it is rendered shot by shot
+                var pictures = s["pictures"]!.AsArray().Select(p => new ScenePicture((string)p!["name"]!, (string)p["path"]!, (double?)p["at"], (double?)p["into"] ?? 0)).ToList();
+                return pictures.All(p => File.Exists(p.Path)) ? new((string)s["prompt"]!, pictures) : null;
+            }
+            catch (Exception x) when (x is IOException or JsonException or InvalidOperationException or FormatException or NullReferenceException) { } // a shots file
+        return null;
+    }
+
+    public const int MaxReferences = 9; // H3's reference pictures in one render
+
+    // The scene's prompt as it is sent: each picture by its number, a character without a crop from the first frame. One past MaxReferences is
+    // only pinned, so its lines go; one moved into its shot says when it happens. (The three phrases are orchestrator.h3_scene's.)
+    public static string ScenePrompt(VideoScene scene)
+    {
+        var prompt = scene.Prompt;
+        foreach (var (p, i) in scene.Pictures.Select((p, i) => (p, i)))
+        {
+            var (token, named) = ($"<Picture {p.Name}>", Regex.Escape($"<Picture {p.Name}>"));
+            if (i >= MaxReferences)
+                prompt = Regex.Replace(Regex.Replace(prompt, $@"^{named}.*\n", "", RegexOptions.Multiline), $@" The shot (?:begins from|ends on) {named}\.", "");
+            else if (p is { Into: > 0, At: { } at })
+            {
+                var t = at.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                prompt = Regex.Replace(prompt.Replace($"{token} is the first frame of ", $"{token} is the frame at {t} seconds, in "), $@"({named} \(\[Shot \d+\]) first frame\)", $"$1 at {t} seconds)")
+                    .Replace($"The shot begins from {token}.", $"The shot opens a moment before {token}, runs into it, is exactly there at {t} seconds, and carries on.");
+            }
+            prompt = prompt.Replace(token, $"<Picture {i + 1}>");
+        }
+        return Regex.Replace(prompt, @"<Picture cast\d+>", "<Picture 1>");
+    }
+
+    // A scene's size: a w x h picture at no more than mp * 2^20 pixels, the sides in steps of 32 (ScaledSize's 64 would make 960x544 960x576).
+    public static (int W, int H) SceneSize(int w, int h, double mp)
+    {
+        var scale = Math.Sqrt(mp * 1024 * 1024 / ((double)w * h)) + 1e-9;
+        return (Math.Max(1, (int)(w * scale / 32)) * 32, Math.Max(1, (int)(h * scale / 32)) * 32);
+    }
+
+    // The Quality picked, lowered to what an H3 render of this length leaves room for on the card (92 %: 0.5 MP for 20 s and 1.0 for 10 s both
+    // ran on 16 GB); as picked when the card isn't known.
+    public static double FitMegapixels(double mp, int seconds, double totalGb) => totalGb <= 0 ? ClampMegapixels(mp)
+        : ClampMegapixels(Math.Min(mp, Math.Floor((totalGb * 0.92 - H3VramFixedGb) / (H3VramPerMpFrameGb * H3Frames(seconds)) * 100) / 100));
 
     // The picture a shot starts from: a cut shot's storyboard still on H3's reference build (as <Picture 2>), else the last shot's end frame.
     public static string? ShotStart(VideoShot shot, bool reference, string? lastFrame) =>
@@ -305,6 +373,8 @@ internal static class VideoGen
     // frames long) the later shot overlaps it instead: its last H3OverlapFrames frames and their sound anchored at frame 0, so the motion
     // and the music carry on; the shot renders H3OverlapExtra frames longer and the joiner (video_join.py --overlap) drops the overlap.
     // ponytail: "first shot" is the two uploads having one name; pass it explicitly if a caller ever names them differently.
+    // With job.Scene, a whole storyboard on the reference build: its pictures (nodes h3:pic<i>, uploaded by ComfyRunner) as references, nine
+    // at most, and each pinned where it happens by its own MiniMaxH3AddGuide, one feeding the next.
     private static JsonObject H3Workflow(VideoJob job, string? uploadedImage, string prefix, bool lastFrame, string? uploadedReference = null,
         string? uploadedOverlap = null, int overlapFrom = 0, bool openOnImage = false, double stillAt = 0)
     {
@@ -312,10 +382,12 @@ internal static class VideoGen
         static JsonArray Out(string node, int slot = 0) => new(node, slot);
         var files = ModelsFor(MiniMaxH3, job.Encoder);
         var seconds = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds);
-        var refs = uploadedReference is not null && uploadedImage is not null;
-        var pinned = refs && uploadedReference == uploadedImage;
-        var opens = pinned || (refs && openOnImage); // the start picture is frame 0: the first shot, or a storyboard cut's own still
-        var overlap = refs && !pinned && uploadedOverlap is not null && overlapFrom >= H3OverlapFrames;
+        var scene = job.Scene;
+        var split = uploadedReference is not null && uploadedImage is not null && scene is null;
+        var refs = split || scene is not null;
+        var pinned = split && uploadedReference == uploadedImage;
+        var opens = pinned || (split && openOnImage); // the start picture is frame 0: the first shot, or a storyboard cut's own still
+        var overlap = split && !pinned && uploadedOverlap is not null && overlapFrom >= H3OverlapFrames;
         var frames = H3ShotFrames(seconds, overlap);
         var unet = refs ? H3RefModels[0].Name : files[0].Name;
         var (lora, steps) = H3Steps(job.Mode, refs);
@@ -343,10 +415,12 @@ internal static class VideoGen
             model = "h3:lora";
         }
         w["h3:sigmas"] = Node("BasicScheduler", new() { ["model"] = Out(model), ["scheduler"] = "simple", ["steps"] = steps, ["denoise"] = 1.0 });
-        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(opens || overlap ? "h3:guide" : "h3:i2v") });
+        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(scene is not null ? $"h3:pin{scene.Pictures.Count(p => p.At is not null) - 1}" : opens || overlap ? "h3:guide" : "h3:i2v") });
         w["398:344"] = Node("SamplerCustomAdvanced", new() { ["noise"] = Out("398:339"), ["guider"] = Out("h3:guider"), ["sampler"] = Out("h3:sampler"), ["sigmas"] = Out("h3:sigmas"), ["latent_image"] = Out("h3:i2v", 1) });
         var video = new JsonObject { ["clip"] = Out("398:387"), ["vae"] = Out("h3:vae"), ["prompt"] = Out("398:376"), ["length"] = frames };
-        if (uploadedImage is null)
+        if (scene is not null)
+            (video["width"], video["height"]) = (scene.Width, scene.Height);
+        else if (uploadedImage is null)
             (video["width"], video["height"]) = ScaledSize(AspectSize(job.Aspect).W, AspectSize(job.Aspect).H, job.Megapixels) is var (tw, th) ? (tw, th) : default;
         else
         {
@@ -355,7 +429,24 @@ internal static class VideoGen
             w["h3:size"] = Node("GetImageSize", new() { ["image"] = Out("413:409") });
             (video["width"], video["height"], video["first_frame"]) = (Out("h3:size"), Out("h3:size", 1), Out("413:409"));
         }
-        if (refs) // the reference build: the first frame as <Picture 1>, the start frame anchored at frame 0
+        if (scene is not null)
+        {
+            (video["audio_vae"], video["ref_image_size"]) = (Out("h3:audiovae"), "match");
+            w["h3:i2v"] = Node("MiniMaxH3ReferenceToVideo", video);
+            var (from, pin) = ("h3:i2v", 0);
+            foreach (var (p, i) in scene.Pictures.Select((p, i) => (p, i)))
+            {
+                w[$"h3:pic{i}"] = Node("LoadImage", new() { ["image"] = Path.GetFileName(p.Path) });
+                if (i < MaxReferences)
+                    video[$"ref_images.ref_image_{i}"] = Out($"h3:pic{i}");
+                if (p.At is not { } at)
+                    continue;
+                w[$"h3:pin{pin}"] = Node("MiniMaxH3AddGuide", new() { ["positive"] = Out(from), ["latent"] = Out("h3:i2v", 1), ["vae"] = Out("h3:vae"), ["audio_vae"] = Out("h3:audiovae"),
+                    ["image"] = Out($"h3:pic{i}"), ["frame_idx"] = p.Name == "end" ? frames - 1 : Math.Clamp((int)Math.Round(at * 24), 0, frames - 1) });
+                from = $"h3:pin{pin++}";
+            }
+        }
+        else if (refs) // the reference build: the first frame as <Picture 1>, the start frame anchored at frame 0
         {
             w["h3:ref"] = Node("LoadImage", new() { ["image"] = uploadedReference });
             var start = video["first_frame"]!.DeepClone();
@@ -551,8 +642,8 @@ internal static class VideoGen
         Regex.Match(text, @"\AVideo generated and shown to the user\. .*? Saved: ([^\r\n]+?)\. Prompt: ") is { Success: true } m ? m.Groups[1].Value : null;
 
     // The shots of the newest split video in `folder` made from this prompt (its sidecar's "prompt", its "shots" file), when they
-    // add up to `seconds` and none is shorter than shotMin (an LTX plan's 3 s shots don't fit H3); null without one.
-    internal static List<VideoShot>? SavedPlan(string folder, string prompt, int seconds, int shotMin)
+    // add up to `seconds`, none is shorter than shotMin (an LTX plan's 3 s shots don't fit H3) and there are at least `least`; null without one.
+    internal static List<VideoShot>? SavedPlan(string folder, string prompt, int seconds, int shotMin, int least = 2)
     {
         if (!Directory.Exists(folder))
             return null;
@@ -563,7 +654,7 @@ internal static class VideoGen
                     continue;
                 var shots = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, rel)))!.AsArray()
                     .Select(s => new VideoShot((int)s!["seconds"]!, (string)s["prompt"]!, s["cut"]?.GetValue<bool>() == true, (string?)s["picture"], s["at"]?.GetValue<double>() ?? 0, (string?)s["before"] ?? "")).ToList();
-                if (shots.Count > 1 && shots.Sum(s => s.Seconds) == seconds && shots.All(s => s.Seconds >= shotMin))
+                if (shots.Count >= least && shots.Sum(s => s.Seconds) == seconds && shots.All(s => s.Seconds >= shotMin))
                     return shots;
             }
             catch (Exception x) when (x is IOException or JsonException or InvalidOperationException or FormatException or NullReferenceException) { } // not a video's sidecar
@@ -617,6 +708,15 @@ internal static class VideoGen
                 "storyboard: a cut shot's still replaces the last frame only on H3's reference build, and only while it exists");
             SaveStoryboard(Path.Combine(plans, "storyboards"), "a joust", 10, [new(5, "one"), new(5, "two", true, still, 1.5, "far apart")]);
             Check(SavedPlan(Path.Combine(plans, "storyboards"), "a joust", 10, H3ShotMin) is [_, { At: 1.5, Before: "far apart" }], "storyboard: a still's place in its shot is kept");
+            // a scene is kept with its storyboard, for the one-pass render; gone once one of its pictures is
+            var end = Path.Combine(plans, "end.png");
+            File.WriteAllBytes(end, [1]);
+            SaveStoryboard(Path.Combine(plans, "one-pass"), "a hill", 10, [new(10, "one")], new VideoScene("the scene", [new("first", still, 0), new("cast1", still), new("end", end, 10), new("shot2", still, 6.5, 0.5)]));
+            Check(SavedScene(Path.Combine(plans, "one-pass"), "a hill", 10) is { Prompt: "the scene", Pictures: [{ Name: "first", At: 0.0 }, { Name: "cast1", At: null }, { Name: "end", At: 10.0 }, { At: 6.5, Into: 0.5 }] } kept && kept.Pictures[2].Path == end
+                && SavedScene(Path.Combine(plans, "one-pass"), "a hill", 12) is null && SavedScene(Path.Combine(plans, "storyboards"), "a joust", 10) is null, "scene: saved and read back with its storyboard");
+            Check(SavedPlan(Path.Combine(plans, "one-pass"), "a hill", 10, BoardShotMin, least: 1) is [{ Seconds: 10 }] && SavedPlan(Path.Combine(plans, "one-pass"), "a hill", 10, BoardShotMin) is null, "storyboard: one shot is a storyboard too");
+            File.Delete(end);
+            Check(SavedScene(Path.Combine(plans, "one-pass"), "a hill", 10) is null, "scene: none when one of its pictures is gone");
             var cutPrompt = "<Picture 2> is the first frame of [Shot 1].\n<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.\n"
                 + "The shot begins from <Picture 2>; <Picture 1> only shows how <Subject 1> looks. He lunges.";
             var placed = PlaceStill(cutPrompt, 1.5, "He stands far back.");
@@ -732,6 +832,32 @@ internal static class VideoGen
             && h3still["h3:guide"]?["inputs"]!["image"]!.ToJsonString() == """["413:409",0]""" && (int)h3still["h3:guide"]!["inputs"]!["frame_idx"]! == 0
             && h3still["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && (string)h3still["398:376"]!["inputs"]!["value"]! == RefPrompt + "a fox",
             "fill: MiniMax H3, a storyboard cut opens on its still");
+        // a storyboard in one pass: every picture a reference (nine at most) and pinned on its cut, the ending on the last frame
+        VideoScene Scene(int shots) => new("", [new("first", "f.png", 0), new("cast1", "c.png"), .. Enumerable.Range(2, shots - 1).Select(k => new ScenePicture($"shot{k}", $"s{k}.png", (k - 1) * 2)), new("end", "e.png", 20)], 960, 544);
+        var h3p = FillWorkflow(t, new("idea", "", "f.png", 20, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "quality", Sent: "the scene", Scene: Scene(9)), null, "p");
+        var h3pi = h3p["h3:i2v"]!["inputs"]!.AsObject();
+        var guides = h3p.Where(n => (string)n.Value!["class_type"]! == "MiniMaxH3AddGuide").Select(n => n.Value!["inputs"]!).ToList();
+        Check(Linked(h3p) && h3p.Count(n => (string)n.Value!["class_type"]! == "LoadImage") == 11 && h3pi.ContainsKey("ref_images.ref_image_8") && !h3pi.ContainsKey("ref_images.ref_image_9") && !h3pi.ContainsKey("first_frame")
+            && (int)h3pi["width"]! == 960 && (int)h3pi["height"]! == 544 && (int)h3pi["length"]! == 481 && (string)h3p["398:376"]!["inputs"]!["value"]! == "the scene"
+            && (string)h3p["398:384"]!["inputs"]!["unet_name"]! == H3RefModels[0].Name && (string)h3p["h3:lora"]!["inputs"]!["lora_name"]! == H3RefModels[1].Name && (int)h3p["h3:sigmas"]!["inputs"]!["steps"]! == 12,
+            "scene: eleven pictures loaded, nine of them references, the reference build at the picked size");
+        Check(guides.Select(g => (int)g["frame_idx"]!).SequenceEqual([0, 48, 96, 144, 192, 240, 288, 336, 384, 480]) && guides[0]["positive"]!.ToJsonString() == """["h3:i2v",0]"""
+            && guides.Skip(1).Select((g, i) => g["positive"]!.ToJsonString() == $"[\"h3:pin{i}\",0]").All(x => x) && h3p["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:pin9",0]"""
+            && guides[1]["image"]!.ToJsonString() == """["h3:pic2",0]""", "scene: each picture but the crop pinned in a chain inside the clip, the ending on the last frame");
+        const string scenePrompt = "<Subject 1> is a fox in <Picture cast1>: red.\n<Subject 2> is a hen in <Picture cast2>: white.\n<Picture shot2> is the first frame of [Shot 2].\n\n"
+            + "<Picture shot2> ([Shot 2] first frame): fully_preserved - the composition, poses and light of <Picture shot2> are kept at that moment.\n\n"
+            + "[Shot 2] At 00:06.000, the shot cuts to a hill. The shot begins from <Picture shot2>. He runs. The shot ends on <Picture end>.";
+        var numbered = ScenePrompt(new(scenePrompt, [new("first", "f", 0), new("cast1", "c"), new("shot2", "s", 6), new("end", "e", 10)]));
+        Check(numbered == scenePrompt.Replace("<Picture cast1>", "<Picture 2>").Replace("<Picture cast2>", "<Picture 1>").Replace("<Picture shot2>", "<Picture 3>").Replace("<Picture end>", "<Picture 4>"),
+            "scene prompt: pictures numbered as they are sent, a character without a crop from the first frame: " + numbered);
+        var later = ScenePrompt(new(scenePrompt, [new("first", "f", 0), new("cast1", "c"), new("shot2", "s", 7.5, 1.5), new("end", "e", 10)]));
+        Check(later.Contains("<Picture 3> is the frame at 7.50 seconds, in [Shot 2].") && later.Contains("<Picture 3> ([Shot 2] at 7.50 seconds): fully_preserved") && !later.Contains("begins from")
+            && later.Contains("The shot opens a moment before <Picture 3>, runs into it, is exactly there at 7.50 seconds, and carries on. He runs."), "scene prompt: a picture moved into its shot: " + later);
+        var ten = ScenePrompt(new(scenePrompt, [.. Enumerable.Range(0, 9).Select(i => new ScenePicture("x" + i, "x")), new("shot2", "s", 6), new("end", "e", 10)]));
+        Check(!Regex.IsMatch(ten, "<Picture (?!1>)") && ten.EndsWith("the shot cuts to a hill. He runs.") && ten.Split('\n').Count(l => l.Length > 0) == 3, "scene prompt: a tenth picture is pinned, not named: " + ten);
+        Check(SceneSize(1280, 720, 0.51) == (960, 544) && SceneSize(1280, 720, 1.0) == (1344, 768) && SceneSize(720, 1280, 1.0) == (768, 1344), "scene size: sides of 32, never over the megapixels");
+        Check(FitMegapixels(1.0, 20, 15.92) is >= 0.5 and <= 0.52 && FitMegapixels(1.0, 10, 15.92) == 1.0 && FitMegapixels(1.0, 20, 0) == 1.0 && FitMegapixels(0.4, 20, 15.92) == 0.4 && FitMegapixels(2, 20, 8) == MinMegapixels,
+            "scene size: the picked quality, lowered to what the card holds (measured: 0.5 MP for 20 s and 1.0 for 10 s on 16 GB)");
         var claude = ClaudeCode.ReadModels("""{"type":"control_response","response":{"response":{"models":[{"value":"default","description":"Use the default"},{"value":"opus","displayName":"Opus","description":"Opus 5.5 · Best","supportedEffortLevels":["low","max"]},{"value":"haiku","displayName":"Haiku","description":""}]}}}""");
         Check(claude.Select(m => $"{m.Id}|{m.Name}|{string.Join(",", m.Efforts)}").SequenceEqual(["opus|Opus 5.5|low,max", "haiku|Haiku|"])
             && ClaudeCode.ReadModels("""{"type":"system"}""").Count == 0, "claude: the writer lists' models come from Claude Code's initialize answer");
