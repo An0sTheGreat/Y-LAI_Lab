@@ -32,6 +32,9 @@ public partial class MainWindow
         public string Prompt = "", Action = "", Summary = "", Picture = "", Still = "", Camera = "", Failed = "";
         public string Painted = ""; // BoardKey as the still was painted
         public bool Own, Setting; // shot 1 on the user's own picture; the camera list is being set by the page, not picked
+        public bool End; // the picture the video ends on: the card after the last shot, 0 s
+        public bool Refer; // somebody from the cast is in it: painted with the first frame as their reference
+        public string Note = ""; // what the last paint couldn't do
         public bool Dropped; // the still is a picture the user dropped on the shot: Paint the stills leaves it
         public Border Card = null!, Over = null!;
         public Image View = null!;
@@ -61,6 +64,7 @@ public partial class MainWindow
     private bool _sbPumping, _sbWriting, _sbStopped;
     private int _sbPage;
     private string _sbPicture = "", _sbPictureShape = "", _sbVideoPrompt = "";
+    private string _sbScene = ""; // the whole board as one H3 prompt (orchestrator.h3_scene), "" over one render's length
     private JsonNode? _sbPlan;
     private long _sbSeed; // one seed for every still of a board
     private CancellationTokenSource? _sbCts; // the running write or job
@@ -71,6 +75,7 @@ public partial class MainWindow
     private string BoardResolution => _sbRes.SelectedItem as string ?? "1080p";
     private string BoardWriterName => (_sbWriter.SelectedItem as ComboBoxItem)?.Content as string ?? "the writer";
     private string BoardKey(BoardShot s) => $"{s.Picture}\n{BoardAspect}\n{BoardResolution}";
+    private static string BoardName(BoardShot s) => s.End ? "Ending" : $"Shot {s.Index + 1}";
     private bool BoardStale(BoardShot s) => !s.Own && !s.Dropped && s.Still.Length > 0 && s.Painted != BoardKey(s);
 
     private void OpenStoryboard()
@@ -134,7 +139,7 @@ public partial class MainWindow
         (_sbLength.ItemStringFormat, _sbLength.SelectedItem) = ("{0} s", 20);
         _sbAspect = BoardCombo("StoryboardAspect", BoardAspects, 80);
         _sbRes = BoardCombo("StoryboardResolution", ImageGen.AutoResolutions.Where(r => r.Short >= 480).Select(r => r.Label).ToList(), 90);
-        (_sbAspect.SelectedItem, _sbRes.SelectedItem) = ("16:9", "1080p");
+        (_sbAspect.SelectedItem, _sbRes.SelectedItem) = ("16:9", "720p"); // larger than a 20 s video, and painted in half 1080p's time
         _sbAspect.SelectionChanged += (_, _) => MarkBoard();
         _sbRes.SelectionChanged += (_, _) => MarkBoard();
         _sbThumb = new Image { Height = 34, Margin = new Thickness(8, 0, 0, 0), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
@@ -362,7 +367,7 @@ public partial class MainWindow
             var waiting = string.Join(", ", _sbQueue.Select((j, i) => (j, i)).Where(x => x.j.Shot == s).Select(x => $"{(x.j.Change is null ? "paint" : "rewrite")} #{x.i + 1}"));
             s.State.Text = string.Join(" · ", new[] { running, waiting.Length > 0 ? "Queued: " + waiting : "" }.Where(t => t.Length > 0));
             if (s.State.Text.Length == 0)
-                s.State.Text = s.Failed;
+                s.State.Text = s.Failed.Length > 0 ? s.Failed : s.Note;
             s.State.Visibility = s.State.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             var painting = running == "Painting…";
             var stale = BoardStale(s);
@@ -374,7 +379,7 @@ public partial class MainWindow
         var busy = _sbJob is not null || _sbQueue.Count > 0;
         _sbWrite.IsEnabled = !busy && !_sbWriting; // writing again replaces every card
         _sbPaint.IsEnabled = !_sbWriting && _board.Any(s => !s.Own);
-        _sbSend.IsEnabled = !busy && !_sbWriting && _board.Count > 1 && _board.All(s => File.Exists(s.Still));
+        _sbSend.IsEnabled = !busy && !_sbWriting && _board.Count > 0 && _board.All(s => File.Exists(s.Still));
         _sbCancel.Visibility = busy || _sbWriting ? Visibility.Visible : Visibility.Collapsed;
         var off = _sbPictureShape.Length > 0 && BoardAspect != _sbPictureShape;
         _sbShape.Text = off ? $"The video takes your picture's shape ({_sbPictureShape}), so these stills won't match it." : "";
@@ -467,12 +472,12 @@ public partial class MainWindow
         {
             var picture = _sbPicture;
             var writer = BoardWriterName;
-            var made = await AskBoardAsync(new JsonObject { ["idea"] = _sbIdea.Text.Trim(), ["look"] = _sbOriginal.Text.Trim(), ["seconds"] = (int)_sbLength.SelectedItem, ["fps"] = 24, ["has_picture"] = picture.Length > 0, ["timed_stills"] = true }, cts.Token);
+            var made = await AskBoardAsync(new JsonObject { ["idea"] = _sbIdea.Text.Trim(), ["look"] = _sbOriginal.Text.Trim(), ["seconds"] = (int)_sbLength.SelectedItem, ["has_picture"] = picture.Length > 0,
+                ["picture"] = picture.Length > 0 && BoardBitmap(picture, 32) is not null ? ChatCopy(picture).DataUrl : null }, cts.Token);
             ShowBoard(made, picture);
             _sbWho.Text = $"2 · What {writer} wrote".ToUpperInvariant();
-            var longer = _board.Sum(s => s.Seconds) > (int)_sbLength.SelectedItem; // the writer cut to a second place
-            _sbStatus.Text = longer ? $"Done: {_board.Sum(s => s.Seconds)} s, one shot more than you picked, so the camera can show both places. Check the shots, then paint."
-                : "Done. Check the shots, then paint.";
+            var blind = picture.Length > 0 && !(made.TryGetProperty("saw_picture", out var saw) && saw.GetBoolean());
+            _sbStatus.Text = "Done. Check the shots, then paint." + (blind ? " The writer can't see pictures, so it worked from your text." : "");
         }
         catch (OperationCanceledException) { _sbStatus.Text = "Cancelled"; }
         catch (Exception x) when (x is ComfyException or IOException or JsonException or InvalidOperationException or KeyNotFoundException or System.ComponentModel.Win32Exception)
@@ -492,7 +497,7 @@ public partial class MainWindow
     private void ShowBoard(JsonElement made, string picture)
     {
         _sbLook.Text = Str(made, "look");
-        _sbVideoPrompt = Str(made, "video_prompt");
+        (_sbVideoPrompt, _sbScene) = (Str(made, "video_prompt"), Str(made, "scene"));
         _sbPlan = made.TryGetProperty("plan", out var plan) ? JsonNode.Parse(plan.GetRawText()) : null;
         _sbSeed = Random.Shared.Next();
         _board.Clear();
@@ -504,9 +509,13 @@ public partial class MainWindow
                 Index = _board.Count, Seconds = shot.GetProperty("seconds").GetInt32(), Prompt = Str(shot, "prompt"), Action = Str(shot, "action"),
                 Summary = Str(shot, "summary"), Picture = Str(shot, "picture"), Camera = Str(shot, "camera"), Own = _board.Count == 0 && picture.Length > 0,
                 Still = _board.Count == 0 ? picture : "",
-                At = shot.TryGetProperty("still_at", out var at) ? at.GetDouble() : 0, Before = Str(shot, "before"),
+                At = shot.TryGetProperty("still_at", out var at) ? at.GetDouble() : 0, Refer = BoardRefers(shot),
             });
+        if (made.TryGetProperty("ending", out var ending))
+            AddBoardShot(new BoardShot { Index = _board.Count, End = true, Summary = "The video ends on this picture.", Picture = Str(ending, "picture"), Camera = Str(ending, "camera"), Refer = BoardRefers(ending) });
     }
+
+    private static bool BoardRefers(JsonElement made) => made.TryGetProperty("refer", out var refer) && refer.ValueKind == JsonValueKind.True;
 
     private void AddBoardShot(BoardShot s)
     {
@@ -549,11 +558,11 @@ public partial class MainWindow
         var line = BoardMuted(s.Summary.Length > 0 ? s.Summary : s.Action);
         (line.ToolTip, line.MaxHeight, line.TextTrimming, line.Margin) = (s.Action, 34, TextTrimming.CharacterEllipsis, new Thickness(0, 4, 0, 0));
         var when = new DockPanel { LastChildFill = false };
-        if (s.Index > 0) // shot 1's picture is the video's start
+        if (s.Index > 0 && !s.End) // shot 1's picture is the video's start, the ending its last frame
         {
             s.AtBox = BoardCombo("StoryboardStillAt", Enumerable.Range(0, Math.Max(0, s.Seconds - 1) * 2 + 1)
                 .Select(i => i == 0 ? "Start" : FormattableString.Invariant($"{i / 2.0:0.#} s")).ToList(), 90);
-            s.AtBox.ToolTip = "When this picture happens in the shot. Start: the shot opens on it. Later: the video moves into it.";
+            s.AtBox.ToolTip = "When this picture happens in the shot. Start: the shot opens on it. Later: the video moves into it, and waits for it if the action gets there first.";
             ShowAt(s);
             s.AtBox.SelectionChanged += (_, _) =>
             {
@@ -593,7 +602,7 @@ public partial class MainWindow
             DockPanel.SetDock(camera, Dock.Right);
             head.Children.Add(s.CameraBox);
             head.Children.Add(camera);
-            head.Children.Add(BoardLabel($"Shot {s.Index + 1} · {s.Seconds} s"));
+            head.Children.Add(BoardLabel(s.End ? "Ending" : $"Shot {s.Index + 1} · {s.Seconds} s"));
             s.Text = BoardBox("StoryboardShotPrompt");
             s.Text.Text = s.Picture;
             s.Text.TextChanged += (_, _) =>
@@ -697,7 +706,7 @@ public partial class MainWindow
             while (_sbQueue.Count > 0)
                 await (_sbQueue[0].Change is null ? PaintQueuedAsync() : RewriteQueuedAsync());
             if (!_sbStopped)
-                _sbStatus.Text = _board.FirstOrDefault(s => s.Failed.Length > 0) is { } failed ? $"Shot {failed.Index + 1}: {failed.Failed}" : "Queue finished.";
+                _sbStatus.Text = _board.FirstOrDefault(s => s.Failed.Length > 0) is { } failed ? $"{BoardName(failed)}: {failed.Failed}" : "Queue finished.";
         }
         finally
         {
@@ -716,8 +725,9 @@ public partial class MainWindow
         MarkBoard();
         try
         {
-            var made = await AskBoardAsync(new JsonObject { ["revise"] = new JsonObject { ["index"] = s.Index, ["look"] = _sbLook.Text.Trim(), ["action"] = s.Action, ["plan"] = _sbPlan?.DeepClone(), ["change"] = job.Change, ["seconds"] = s.Seconds }, ["timed_stills"] = true }, cts.Token);
-            s.Action = Str(made, "action");
+            var made = await AskBoardAsync(new JsonObject { ["revise"] = new JsonObject { ["index"] = s.Index, ["look"] = _sbLook.Text.Trim(), ["plan"] = _sbPlan?.DeepClone(), ["change"] = job.Change } }, cts.Token);
+            (s.End ? _board[s.Index - 1] : s).Action = Str(made, "action"); // the last shot runs into the ending
+            (_sbScene, s.Refer) = (Str(made, "scene"), BoardRefers(made));
             if (Str(made, "prompt") is { Length: > 0 } prompt)
                 s.Prompt = prompt;
             if (made.TryGetProperty("plan", out var plan))
@@ -726,9 +736,6 @@ public partial class MainWindow
             // a typed change may move the camera; a picked one stays as picked
             s.Camera = job.Change!.StartsWith(BoardShootAs, StringComparison.Ordinal) ? job.Change[BoardShootAs.Length..]
                 : Str(made, "camera") is { Length: > 0 } camera ? camera : s.Camera;
-            if (made.TryGetProperty("still_at", out var at))
-                (s.At, s.Before) = (at.GetDouble(), Str(made, "before"));
-            ShowAt(s);
         }
         catch (OperationCanceledException) { }
         catch (Exception x) when (x is ComfyException or IOException or JsonException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -801,11 +808,19 @@ public partial class MainWindow
             s.Failed = "Not painted: its prompt is empty";
             return;
         }
+        s.Note = "";
+        if (s.Refer && s.Index > 0) // the first frame's people, painted again in this shot
+        {
+            var recipe = ImageGen.Recipe(run.RecipeId);
+            var why = !File.Exists(_board[0].Still) ? "shot 1 has no picture yet" : ImageGen.WithReference(run, _board[0].Still,
+                ImageGen.LoraFolder(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id)));
+            s.Note = why.Length > 0 ? $"Painted from its text alone: {why}" : "";
+        }
         _sbJob = job;
         var before = s.Still;
         MarkBoard();
-        _sbStatus.Text = $"Painting shot {s.Index + 1}…";
-        _imgStatusTap = (text, _) => _sbStatus.Text = $"Shot {s.Index + 1}: {text}" + (_sbQueue.Count > 0 ? $" · {_sbQueue.Count} waiting" : "");
+        _sbStatus.Text = $"Painting {(s.End ? "the ending" : $"shot {s.Index + 1}")}…";
+        _imgStatusTap = (text, _) => _sbStatus.Text = $"{BoardName(s)}: {text}" + (_sbQueue.Count > 0 ? $" · {_sbQueue.Count} waiting" : "");
         try
         {
             await FreeGpuForImageAsync(run, ct);
@@ -838,7 +853,7 @@ public partial class MainWindow
     internal string? BoardSend(bool show = false)
     {
         EnsureBoard();
-        if (_sbWriting || _sbPumping || _board.Count < 2 || !_board.All(s => File.Exists(s.Still)))
+        if (_sbWriting || _sbPumping || _board.Count == 0 || !_board.All(s => File.Exists(s.Still)))
             return "Paint every still first";
         if (show)
             OpenVideos();
@@ -855,7 +870,7 @@ public partial class MainWindow
             SaveBoard(VideoGen.StoryboardsFolder, _vidPrompt.Text);
             ShowVideoStoryboard();
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException)
         {
             return "The storyboard couldn't be saved: " + x.Message;
         }
@@ -864,13 +879,52 @@ public partial class MainWindow
     }
 
     private void SaveBoard(string folder, string prompt) => VideoGen.SaveStoryboard(folder, prompt, _board.Sum(s => s.Seconds),
-        [.. _board.Select(s => new VideoShot(s.Seconds, s.Prompt, s.Index > 0, s.Index > 0 ? s.Still : null, s.Index > 0 ? s.At : 0, s.Index > 0 ? s.Before : ""))]);
+        [.. _board.Where(s => !s.End).Select(s => new VideoShot(s.Seconds, s.Prompt, s.Index > 0, s.Index > 0 ? s.Still : null, s.Index > 0 ? s.At : 0, s.Index > 0 ? s.Before : ""))],
+        BoardScene(folder));
+
+    // The board for one render (VideoGen.SavedScene): the first frame, each character cut out of it where the writer saw them, every later
+    // shot's picture on its cut (or further in, "Picture at"), and the ending. null for a board longer than one render. Another picture
+    // dropped on shot 1 has no boxes: its characters go by the whole picture.
+    private VideoScene? BoardScene(string folder)
+    {
+        if (_sbScene.Length == 0)
+            return null;
+        List<ScenePicture> pictures = [new("first", _board[0].Still, 0)];
+        if (_board[0] is { Own: true, Dropped: false } && _sbPlan?["cast"] is JsonArray cast)
+            foreach (var (person, k) in cast.Select((c, i) => (c, i + 1)))
+                if (person?["box"] is JsonArray { Count: 4 } box)
+                    pictures.Add(new($"cast{k}", CutOut(_board[0].Still, [.. box.Select(v => v!.GetValue<double>())], folder)));
+        double cut = 0;
+        foreach (var s in _board)
+        {
+            if (s.Index > 0)
+                pictures.Add(s.End ? new("end", s.Still, cut) : new($"shot{s.Index + 1}", s.Still, cut + s.At, s.At));
+            cut += s.Seconds;
+        }
+        return new(_sbScene, pictures);
+    }
+
+    // The part of a picture a box marks (left, top, right, bottom as fractions), a little wider than the writer drew it, as its own file.
+    private static string CutOut(string picture, double[] box, string folder)
+    {
+        var frame = BitmapFrame.Create(new MemoryStream(File.ReadAllBytes(picture)), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        int X(double v) => (int)(Math.Clamp(v, 0, 1) * frame.PixelWidth);
+        int Y(double v) => (int)(Math.Clamp(v, 0, 1) * frame.PixelHeight);
+        var (left, top) = (X(box[0] - 0.04), Y(box[1] - 0.06));
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(new CroppedBitmap(frame, new Int32Rect(left, top, Math.Max(1, X(box[2] + 0.04) - left), Math.Max(1, Y(box[3] + 0.06) - top)))));
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"cast-{Guid.NewGuid():N}.png");
+        using var file = File.Create(path);
+        png.Save(file);
+        return path;
+    }
 
     // The board as the web app sees it (MainWindow.WebStoryboard.cs): one board, shared with this page. UI thread only; nothing
     // here opens a dialog, and each method returns what stopped it, or null. StoryboardChanged: something in the state moved.
     internal event Action? StoryboardChanged;
 
-    internal sealed record StoryboardShot(int Index, int Seconds, string Camera, string[] Cameras, string Prompt, string Action, string Summary, string Still, bool Own, bool Stale, string State, double At = 0);
+    internal sealed record StoryboardShot(int Index, int Seconds, string Camera, string[] Cameras, string Prompt, string Action, string Summary, string Still, bool Own, bool Stale, string State, double At = 0, bool End = false);
     internal sealed record StoryboardJob(int Shot, string Kind); // Kind: paint, rewrite or camera
     internal sealed record StoryboardWriter(string Role, string Name);
     internal sealed record StoryboardState(string Idea, string Original, string Writer, StoryboardWriter[] Writers, int Seconds, int[] Lengths,
@@ -886,7 +940,7 @@ public partial class MainWindow
             BoardAspect, BoardAspects, BoardResolution, [.. _sbRes.Items.Cast<string>()], _sbPicture, _sbLook.Text, _sbWho.Text, _sbStatus.Text, _sbShape.Text,
             _sbWriting, _sbWrite.IsEnabled, _sbPaint.IsEnabled, _sbSend.IsEnabled,
             [.. _board.Select(s => new StoryboardShot(s.Index, s.Seconds, s.CameraBox?.SelectedItem as string ?? s.Camera, s.CameraBox is null ? [] : [.. s.CameraBox.Items.Cast<string>()],
-                s.Picture, s.Action, s.Summary, s.Still, s.Own, BoardStale(s), s.State.Text, s.At))],
+                s.Picture, s.Action, s.Summary, s.Still, s.Own, BoardStale(s), s.State.Text, s.At, s.End))],
             _sbJob is null ? null : Job(_sbJob), [.. _sbQueue.Select(Job)]);
     }
 
@@ -1050,16 +1104,16 @@ public partial class MainWindow
             Toast(problem, "#F7C873");
     }
 
-    private sealed record SavedShot(int Seconds, string Prompt, string Action, string Summary, string Picture, string Still, string Camera, string Painted, bool Own, bool Dropped, double At = 0, string? Before = null);
+    private sealed record SavedShot(int Seconds, string Prompt, string Action, string Summary, string Picture, string Still, string Camera, string Painted, bool Own, bool Dropped, double At = 0, string? Before = null, bool End = false, bool Refer = false);
     private sealed record SavedBoard(string Idea, string Original, string Writer, int Seconds, string Aspect, string Resolution, string Picture, string Look,
-        string Heading, string VideoPrompt, string? Plan, long Seed, int Page, SavedShot[] Shots);
+        string Heading, string VideoPrompt, string? Plan, long Seed, int Page, SavedShot[] Shots, string? Scene = null);
 
     private void SaveBoardState()
     {
         _sbSave?.Stop();
         var saved = new SavedBoard(_sbIdea.Text, _sbOriginal.Text, (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? "", (int)_sbLength.SelectedItem,
             BoardAspect, BoardResolution, _sbPicture, _sbLook.Text, _sbWho.Text, _sbVideoPrompt, _sbPlan?.ToJsonString(), _sbSeed, _sbPage,
-            [.. _board.Select(s => new SavedShot(s.Seconds, s.Prompt, s.Action, s.Summary, s.Picture, s.Still, s.Camera, s.Painted, s.Own, s.Dropped, s.At, s.Before))]);
+            [.. _board.Select(s => new SavedShot(s.Seconds, s.Prompt, s.Action, s.Summary, s.Picture, s.Still, s.Camera, s.Painted, s.Own, s.Dropped, s.At, s.Before, s.End, s.Refer))], _sbScene);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_sbFile)!);
@@ -1094,12 +1148,12 @@ public partial class MainWindow
             _sbLength.SelectedItem = saved.Seconds;
         (_sbAspect.SelectedItem, _sbRes.SelectedItem) = (saved.Aspect, saved.Resolution);
         ShowBoardPicture(saved.Picture);
-        (_sbWho.Text, _sbVideoPrompt, _sbSeed) = (saved.Heading, saved.VideoPrompt, saved.Seed);
+        (_sbWho.Text, _sbVideoPrompt, _sbSeed, _sbScene) = (saved.Heading, saved.VideoPrompt, saved.Seed, saved.Scene ?? "");
         foreach (var shot in saved.Shots)
             AddBoardShot(new BoardShot
             {
                 Index = _board.Count, Seconds = shot.Seconds, Prompt = shot.Prompt, Action = shot.Action, Summary = shot.Summary, Picture = shot.Picture,
-                Still = shot.Still, Camera = shot.Camera, Painted = shot.Painted, Own = shot.Own, Dropped = shot.Dropped, At = shot.At, Before = shot.Before ?? "",
+                Still = shot.Still, Camera = shot.Camera, Painted = shot.Painted, Own = shot.Own, Dropped = shot.Dropped, At = shot.At, Before = shot.Before ?? "", End = shot.End, Refer = shot.Refer,
             });
         if (_board.Count > 0 && _board[0].Dropped && BoardBitmap(_board[0].Still, 320) is { } first)
             _sbPictureShape = BoardShape(first);
@@ -1116,7 +1170,7 @@ public partial class MainWindow
 
     // The storyboard Video Generation has for its prompt, length and first frame (the queue's own lookup), null without one.
     internal List<VideoShot>? SentStoryboard() => _settings.VideoGen is { FirstFrame.Length: > 0 } v
-        ? VideoGen.SavedPlan(VideoGen.StoryboardsFolder, v.Prompt, v.Seconds, VideoGen.H3ShotMin) : null;
+        ? VideoGen.SavedPlan(VideoGen.StoryboardsFolder, v.Prompt, v.Seconds, VideoGen.BoardShotMin, least: 1) : null;
 
     // Its stills on the tab, by shot, and the settings that would drop or change it locked until Reset. A model or switch that is
     // not set for a storyboard stays open, so it can be.
@@ -1173,7 +1227,8 @@ public partial class MainWindow
 
     // --storyboard-live (App.xaml.cs): the page in a 1920x1080 window, saved as <folder>\*.png with report.txt. An idea
     // "@plan.json" shows that plan with its "still" pictures (layout only, no GPU); any other idea is a real write, paint,
-    // queued camera change and repaint (uses the GPU; "?idea" stops after writing). Nothing is sent to Video Generation and no setting is saved.
+    // queued camera change and repaint (uses the GPU; "?idea" stops after writing, "!idea" also sends the board and renders it). Without a data
+    // folder of its own nothing is sent to Video Generation and no setting is saved.
     internal async Task<bool> StoryboardLiveAsync(string folder, string idea, string picture)
     {
         Directory.CreateDirectory(folder);
@@ -1216,6 +1271,11 @@ public partial class MainWindow
                     (s.Still, s.Painted) = (still, BoardKey(s));
                     LoadStill(s);
                 }
+            if (_board[^1] is { End: true } last)
+            {
+                (last.Still, last.Painted) = (Str(plan.RootElement.GetProperty("ending"), "still"), BoardKey(last));
+                LoadStill(last);
+            }
             ShowBoardPage();
             MarkBoard();
             await Shoot("page1");
@@ -1231,9 +1291,9 @@ public partial class MainWindow
         }
         else
         {
-            var writeOnly = idea.StartsWith('?'); // "?idea": the writer only
-            _sbIdea.Text = idea.TrimStart('?');
-            _sbLength.SelectedItem = 25;
+            var (writeOnly, render) = (idea.StartsWith('?'), idea.StartsWith('!')); // "?idea": the writer only; "!idea": on to the video
+            _sbIdea.Text = idea.TrimStart('?', '!');
+            _sbLength.SelectedItem = 20;
             if (picture.Length > 0)
                 SetBoardPicture(picture);
             await WriteBoardAsync();
@@ -1242,6 +1302,12 @@ public partial class MainWindow
             {
                 _sbPaint.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 await Task.Delay(3000);
+                if (render)
+                {
+                    await Idle();
+                    await Shoot("painted");
+                    return await RenderLiveAsync(folder, report, Shoot);
+                }
                 SetCamera(_board[^1], _board[^1].Camera); // then a picked camera and a repaint, queued behind the paints
                 _board[^1].CameraBox!.SelectedItem = "Side view";
                 QueueBoard(new BoardJob(_board[^1], null, Random.Shared.Next()));
@@ -1253,9 +1319,13 @@ public partial class MainWindow
             TurnBoard(1);
             await Shoot("page2");
             SaveBoard(Path.Combine(folder, "storyboards"), _sbVideoPrompt);
-            var kept = VideoGen.SavedPlan(Path.Combine(folder, "storyboards"), _sbVideoPrompt, _board.Sum(s => s.Seconds), VideoGen.H3ShotMin);
+            var kept = VideoGen.SavedPlan(Path.Combine(folder, "storyboards"), _sbVideoPrompt, _board.Sum(s => s.Seconds), VideoGen.BoardShotMin, least: 1);
             report += $"status: {_sbStatus.Text}\nsaved plan for Video Generation: {kept?.Count ?? 0} shots\nsend enabled: {_sbSend.IsEnabled}\n";
         }
+        string Scene() => BoardScene(Path.Combine(folder, "storyboards")) is { } scene
+            ? $"scene: {scene.Pictures.Count} pictures, pins {string.Join(" ", scene.Pictures.Where(p => p.At is not null).Select(p => FormattableString.Invariant($"{p.At}")))}\n" : "scene: none\n";
+        if (_board.Count > 1 && _board.All(s => File.Exists(s.Still))) // the one-pass render's pictures; another first frame has no characters cut out of it
+            report += Scene() + $"another picture on shot 1: {BoardSetStill(0, _board[0].Still)} | {Scene()}";
         if (_board.Count > 1) // a dropped picture, then the board saved and read back into a new page
         {
             report += $"drop: {BoardSetStill(1, _board[0].Still.Length > 0 ? _board[0].Still : picture)} | stale {BoardStale(_board[1])}\n";
@@ -1292,5 +1362,25 @@ public partial class MainWindow
             string.Join("\n", _board.Select(s => $"--- shot {s.Index + 1} camera: {s.Camera} stale: {BoardStale(s)} still: {s.Still}\npicture: {s.Picture}")));
         StopImageServer();
         return _board.Count > 1 && _board.All(s => File.Exists(s.Still));
+    }
+
+    // --storyboard-live "!idea": the painted board sent to Video Generation and rendered there, in a data folder of its own.
+    private async Task<bool> RenderLiveAsync(string folder, string report, Func<string, FrameworkElement?, Task> shoot)
+    {
+        var made = "";
+        if (Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA") is { Length: > 0 } && _board.All(s => File.Exists(s.Still)))
+        {
+            _settings.VideoGen.Model = VideoGen.MiniMaxH3;
+            _settings.VideoGen.Mode = "quality";
+            report += $"send: {BoardSend(show: true)}\n";
+            await shoot("video", VideosView);
+            var v = _settings.VideoGen;
+            StopImageServer();
+            try { made = await EnqueuePlannedVideoAsync(new(v.Prompt, "", v.FirstFrame, v.Seconds, 24, 424242, v.Aspect, v.Megapixels), false); }
+            catch (ComfyException x) { report += $"render failed: {x.Message}\n"; }
+        }
+        File.WriteAllText(Path.Combine(folder, "report.txt"), report + $"video: {made}\nscene prompt:\n{_sbScene}\n"
+            + string.Join("\n", _board.Select(s => $"--- {BoardName(s)} {s.Seconds} s: {s.Still} {s.Failed}{s.Note}\n{s.Picture}")));
+        return File.Exists(made);
     }
 }

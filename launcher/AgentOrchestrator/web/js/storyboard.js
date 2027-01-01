@@ -21,11 +21,14 @@ export function pageOf(count, at, per = 4) {
 // When a shot's still happens, as the PC's "Picture at" list: its start, then every half second to a second before its end.
 export const stillTimes = seconds => Array.from({ length: Math.max(0, seconds - 1) * 2 + 1 }, (_, i) => [i / 2, i ? `${i / 2} s` : 'Start']);
 
+// A card's heading: a shot with its length, or the picture the video ends on.
+export const cardName = s => s.end ? 'Ending' : `Shot ${s.index + 1} · ${s.seconds} s`;
+
 // The status line while the queue runs; '' leaves the PC's own status.
-export function queueLine(queue) {
+export function queueLine(queue, shots = []) {
   const run = queue?.running, n = queue?.waiting?.length || 0;
   if (!run) return '';
-  return `${run.kind === 'paint' ? 'Painting' : 'Rewriting'} shot ${run.shot + 1}${n ? ` · ${n} waiting` : ''}`;
+  return `${run.kind === 'paint' ? 'Painting' : 'Rewriting'} ${shots[run.shot]?.end ? 'the ending' : `shot ${run.shot + 1}`}${n ? ` · ${n} waiting` : ''}`;
 }
 
 // The buttons as the PC's page has them (Write is the one locked while jobs run: it replaces the cards), Write also only with an idea
@@ -90,7 +93,7 @@ if (typeof document !== 'undefined') {
     if (!b.picture) delete $('#sbpic').dataset.url;
     $('#sbpicclear').hidden = !b.picture;
     $('#sbpicbtn').textContent = b.picture ? 'Another picture' : 'Start from my picture';
-    $('#sbstatus').textContent = queueLine(b.queue) || b.status || (b.shots?.length ? '' : 'Paint the stills unlocks once the shots are written.');
+    $('#sbstatus').textContent = queueLine(b.queue, b.shots) || b.status || (b.shots?.length ? '' : 'Paint the stills unlocks once the shots are written.');
     const on = buttons(b, $('#sbidea').value);
     $('#sbwrite').disabled = !on.write;
     $('#sbpaint').disabled = !on.paint;
@@ -134,7 +137,7 @@ if (typeof document !== 'undefined') {
     c.mine = h('button', { type: 'button', class: 'chip sbmine', onclick: () => c.file.click() }, 'Use my picture');
     c.at = h('select', { 'aria-label': `Shot ${s.index + 1}: when its picture happens`,
       onchange: () => post('at', { index: c.index, at: Number(c.at.value) }).catch(report) });
-    c.when = h('label', { class: 'sbwhen', title: 'When this picture happens in the shot. Start: the shot opens on it. Later: the video moves into it.' },
+    c.when = h('label', { class: 'sbwhen', title: 'When this picture happens in the shot. Start: the shot opens on it. Later: the video moves into it, and waits for it if the action gets there first.' },
       h('span', { class: 'muted' }, 'Picture at'), c.at);
     c.state = h('div', { class: 'sbstate' });
     c.act = h('div', { class: 'sbact' });
@@ -160,15 +163,15 @@ if (typeof document !== 'undefined') {
   }
 
   function fill(c, s) {
-    c.head.textContent = `Shot ${s.index + 1} · ${s.seconds} s`;
-    c.act.textContent = s.summary || s.action || '';
+    c.head.textContent = cardName(s);
+    c.act.textContent = s.end ? 'The video ends on this picture.' : s.summary || s.action || '';
     c.act.title = s.action || '';
     c.state.textContent = s.state || ''; // the PC card's: Painting…, Queued: paint #1, a failure
     const cams = s.cameras?.length ? s.cameras : [s.camera].filter(Boolean);
     if (c.cam.dataset.list !== cams.join('|')) { options(c.cam, cams.map(x => [x, x]), s.camera); c.cam.dataset.list = cams.join('|'); }
     if (document.activeElement !== c.cam) c.cam.value = s.camera || '';
     setText(c.text, s.picture, 'shot' + c.index);
-    c.when.hidden = s.index === 0; // shot 1's picture is the video's start
+    c.when.hidden = s.index === 0 || !!s.end; // shot 1's picture is the video's start, the ending its last frame
     if (c.at.dataset.seconds !== String(s.seconds)) { options(c.at, stillTimes(s.seconds), s.at || 0); c.at.dataset.seconds = s.seconds; }
     if (document.activeElement !== c.at) c.at.value = String(s.at || 0);
     c.own.hidden = !s.own;

@@ -28,7 +28,7 @@ public partial class MainWindow
             shots = b.Shots.Select(x => new
             {
                 index = x.Index, seconds = x.Seconds, camera = x.Camera, cameras = x.Cameras, picture = x.Prompt, action = x.Action, summary = x.Summary,
-                own = x.Own, stale = x.Stale, state = x.State, at = x.At, still = File.Exists(x.Still) ? WebBoardFileUrl($"still?i={x.Index}&", x.Still) : null,
+                own = x.Own, stale = x.Stale, state = x.State, at = x.At, end = x.End, still = File.Exists(x.Still) ? WebBoardFileUrl($"still?i={x.Index}&", x.Still) : null,
             }),
         });
     }

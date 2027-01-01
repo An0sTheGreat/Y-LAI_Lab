@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { ratio, pageOf, stillTimes, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
+import { ratio, pageOf, stillTimes, cardName, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
 
 test('the lists the page starts with, before the PC answers; a shape as a ratio', () => {
   assert.equal(ratio('4:3'), 4 / 3);
@@ -26,6 +26,14 @@ test('the status line while the queue runs', () => {
   assert.equal(queueLine({ running: { shot: 1, kind: 'paint' }, waiting: [{}, {}, {}] }), 'Painting shot 2 · 3 waiting');
   assert.equal(queueLine({ running: { shot: 0, kind: 'camera' }, waiting: [] }), 'Rewriting shot 1');
   assert.equal(queueLine({ waiting: [] }), '');
+  const board = [{}, {}, { end: true }];
+  assert.equal(queueLine({ running: { shot: 2, kind: 'paint' }, waiting: [] }, board), 'Painting the ending');
+  assert.equal(queueLine({ running: { shot: 1, kind: 'rewrite' }, waiting: [] }, board), 'Rewriting shot 2');
+});
+
+test('the picture the video ends on is a card of its own, after the shots', () => {
+  assert.equal(cardName({ index: 1, seconds: 4 }), 'Shot 2 · 4 s');
+  assert.equal(cardName({ index: 4, seconds: 0, end: true }), 'Ending');
 });
 
 test('the buttons are the PC page\'s; Write also needs an idea typed here', () => {
