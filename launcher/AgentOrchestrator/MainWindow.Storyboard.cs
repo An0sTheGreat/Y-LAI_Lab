@@ -34,8 +34,7 @@ public partial class MainWindow
         public string Painted = ""; // BoardKey as the still was painted
         public bool Own, Setting; // shot 1 on the user's own picture; the camera list is being set by the page, not picked
         public bool End; // the picture the video ends on: the card after the last shot, 0 s
-        public bool Refer; // somebody from the cast is in it: painted with the first frame as their reference
-        public int Alone; // the only one of the cast in it, by number: painted with their own part of the first frame; 0: nobody or several
+        public int[] People = []; // who of the cast is in its picture, by number: painted from their own pictures (ShotPeople)
         public string Note = ""; // what the last paint couldn't do
         public bool Dropped; // the still is a picture the user dropped on the shot: Paint the stills leaves it
         public Border Card = null!, Over = null!;
@@ -44,6 +43,16 @@ public partial class MainWindow
         public ComboBox? CameraBox, AtBox;
         public TextBox? Text;
     }
+
+    // One of the cast: their own picture, painted first, or the user's. Every shot they are in is painted from it, and the video model gets it.
+    private sealed class BoardFace(string name, string prompt, string still)
+    {
+        public readonly string Name = name, Prompt = prompt; // Prompt "": they are cut out of the user's first frame
+        public string Still = still;
+    }
+
+    private readonly List<BoardFace> _sbCast = [];
+    private WrapPanel _sbFaces = null!;
 
     private sealed class BoardJob(BoardShot shot, string? change, long seed)
     {
@@ -80,7 +89,7 @@ public partial class MainWindow
     private string BoardAspect => _sbAspect.SelectedItem as string ?? "16:9";
     private string BoardResolution => _sbRes.SelectedItem as string ?? "1080p";
     private string BoardWriterName => (_sbWriter.SelectedItem as ComboBoxItem)?.Content as string ?? "the writer";
-    private string BoardKey(BoardShot s) => $"{s.Picture}\n{BoardAspect}\n{BoardResolution}";
+    private string BoardKey(BoardShot s) => $"{s.Picture}\n{BoardAspect}\n{BoardResolution}" + string.Concat(s.People.Select(Face).OfType<string>().Select(p => "\n" + p));
     private static string BoardName(BoardShot s) => s.End ? "Ending" : $"Shot {s.Index + 1}";
     private bool BoardStale(BoardShot s) => !s.Own && !s.Dropped && s.Still.Length > 0 && s.Painted != BoardKey(s);
 
@@ -204,7 +213,7 @@ public partial class MainWindow
             (GridLength.Auto, BoardHead("1 · Your idea")),
             (new GridLength(2, GridUnitType.Star), BoardCard(ideaRows)),
             (GridLength.Auto, _sbWho),
-            (new GridLength(3, GridUnitType.Star), BoardCard(BoardRows((GridLength.Auto, BoardMuted("The look, used in every shot")), (star, BoardField(_sbLook))))),
+            (new GridLength(3, GridUnitType.Star), BoardCard(BoardRows((GridLength.Auto, _sbFaces = new WrapPanel()), (GridLength.Auto, BoardMuted("The look, used in every shot")), (star, BoardField(_sbLook))))),
             (GridLength.Auto, BoardHead("3 · Make the video")),
             (GridLength.Auto, BoardCard(new DockPanel { Children = { _sbSend, sendHint } })));
         (left.RowDefinitions[3].MinHeight, left.RowDefinitions[5].MinHeight) = (380, 120);
@@ -517,6 +526,9 @@ public partial class MainWindow
         (_sbSeed, _sbBoxed) = (Random.Shared.Next(), picture);
         _board.Clear();
         _sbShots.Children.Clear();
+        _sbCast.Clear();
+        if (made.TryGetProperty("cast", out var cast))
+            _sbCast.AddRange(cast.EnumerateArray().Select(c => new BoardFace(Str(c, "name"), Str(c, "picture"), "")));
         _sbPage = 0;
         foreach (var shot in made.GetProperty("shots").EnumerateArray())
             AddBoardShot(new BoardShot
@@ -524,14 +536,70 @@ public partial class MainWindow
                 Index = _board.Count, Seconds = shot.GetProperty("seconds").GetInt32(), Prompt = Str(shot, "prompt"), Action = Str(shot, "action"),
                 Summary = Str(shot, "summary"), Picture = Str(shot, "picture"), Camera = Str(shot, "camera"), Own = _board.Count == 0 && picture.Length > 0,
                 Still = _board.Count == 0 ? picture : "",
-                At = shot.TryGetProperty("still_at", out var at) ? at.GetDouble() : 0, Refer = BoardRefers(shot), Alone = BoardAlone(shot),
+                At = shot.TryGetProperty("still_at", out var at) ? at.GetDouble() : 0, People = BoardPeople(shot),
             });
         if (made.TryGetProperty("ending", out var ending))
-            AddBoardShot(new BoardShot { Index = _board.Count, End = true, Summary = "The video ends on this picture.", Picture = Str(ending, "picture"), Camera = Str(ending, "camera"), Refer = BoardRefers(ending), Alone = BoardAlone(ending) });
+            AddBoardShot(new BoardShot { Index = _board.Count, End = true, Summary = "The video ends on this picture.", Picture = Str(ending, "picture"), Camera = Str(ending, "camera"), People = BoardPeople(ending) });
+        ShowFaces();
     }
 
-    private static int BoardAlone(JsonElement made) => made.TryGetProperty("alone", out var alone) && alone.TryGetInt32(out var who) ? who : 0;
-    private static bool BoardRefers(JsonElement made) => made.TryGetProperty("refer", out var refer) && refer.ValueKind == JsonValueKind.True;
+    private static int[] BoardPeople(JsonElement made) => made.TryGetProperty("people", out var people) ? [.. people.EnumerateArray().Select(p => p.GetInt32())] : [];
+
+    // The cast's own pictures over the look: a click opens one, a dropped or picked picture takes its place, Paint again makes another.
+    private void ShowFaces()
+    {
+        _sbFaces.Children.Clear();
+        for (var k = 1; k <= _sbCast.Count; k++)
+        {
+            var (who, face) = (k, _sbCast[k - 1]);
+            var still = CastPicture(who);
+            var frame = new Border { Width = 54, Height = 84, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), AllowDrop = true, Cursor = Cursors.Hand, Tag = "StoryboardFace",
+                ToolTip = $"{face.Name}: painted first, then used for every shot they are in. Drop a picture here to use your own.",
+                Child = new Image { Source = still is null ? null : BoardBitmap(still, 240), Stretch = Stretch.UniformToFill } };
+            frame.SetResourceReference(Border.BackgroundProperty, "Field");
+            frame.SetResourceReference(Border.BorderBrushProperty, "Border");
+            System.Windows.Automation.AutomationProperties.SetName(frame, face.Name);
+            frame.MouseLeftButtonUp += (_, _) =>
+            {
+                if (still is not null)
+                    ShowImage(still, [still], 0);
+            };
+            frame.DragOver += (_, e) => (e.Effects, e.Handled) = (DroppedImage(e) is null ? DragDropEffects.None : DragDropEffects.Copy, true);
+            frame.Drop += (_, e) =>
+            {
+                e.Handled = true;
+                if (DroppedImage(e) is { } path)
+                    BoardToast(BoardSetFace(who, path));
+            };
+            var (own, again) = (new MenuItem { Header = "Use my own picture…" }, new MenuItem { Header = "Paint again", IsEnabled = face.Prompt.Length > 0 && still is not null });
+            own.Click += (_, _) =>
+            {
+                var pick = new Microsoft.Win32.OpenFileDialog { Filter = "Pictures|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
+                if (pick.ShowDialog(this) == true)
+                    BoardToast(BoardSetFace(who, pick.FileName));
+            };
+            again.Click += (_, _) => BoardToast(BoardSetFace(who, null));
+            frame.ContextMenu = new ContextMenu { Items = { own, again } };
+            var name = BoardMuted(face.Name);
+            (name.MaxWidth, name.TextWrapping, name.TextTrimming, name.FontSize) = (76, TextWrapping.NoWrap, TextTrimming.CharacterEllipsis, 11);
+            _sbFaces.Children.Add(new StackPanel { Margin = new Thickness(0, 0, 10, 8), Children = { frame, name } });
+        }
+    }
+
+    // path: the user's picture of one of the cast; null: theirs is painted again, and the shots they are in with it. What stopped it, or null.
+    private string? BoardSetFace(int who, string? path)
+    {
+        if (_sbWriting || _sbPumping || _filming)
+            return "Wait until the running job is done";
+        if (path is not null && BoardBitmap(path, 320) is null)
+            return "That picture couldn't be opened";
+        _sbCast[who - 1].Still = path is null ? "" : KeepOwnPicture(path);
+        ShowFaces();
+        MarkBoard(); // the shots they are in are stale now
+        if (path is null && _board.Where(s => !s.Own && !s.Dropped && s.People.Contains(who)).ToList() is { Count: > 0 } shots)
+            Forget(PaintAllAsync(shots));
+        return null;
+    }
 
     private void AddBoardShot(BoardShot s)
     {
@@ -743,7 +811,7 @@ public partial class MainWindow
         {
             var made = await AskBoardAsync(new JsonObject { ["revise"] = new JsonObject { ["index"] = s.Index, ["look"] = _sbLook.Text.Trim(), ["plan"] = _sbPlan?.DeepClone(), ["change"] = job.Change } }, cts.Token);
             (s.End ? _board[s.Index - 1] : s).Action = Str(made, "action"); // the last shot runs into the ending
-            (_sbScene, s.Refer, s.Alone) = (made.GetProperty("scenes").GetRawText(), BoardRefers(made), BoardAlone(made));
+            (_sbScene, s.People) = (made.GetProperty("scenes").GetRawText(), BoardPeople(made));
             if (Str(made, "prompt") is { Length: > 0 } prompt)
                 s.Prompt = prompt;
             if (made.TryGetProperty("plan", out var plan))
@@ -839,37 +907,55 @@ public partial class MainWindow
     private async Task PaintShotAsync(BoardJob job, ImageSettings page, int multiple, CancellationToken ct)
     {
         var s = job.Shot;
-        var key = BoardKey(s);
-        var run = JsonSerializer.Deserialize<ImageSettings>(JsonSerializer.Serialize(page))!;
-        (run.Prompt, run.Negative, run.Batch, run.InitImage, run.Seed, run.Aspect) = (s.Picture, "", 1, "", job.Seed, BoardAspect);
-        (run.Width, run.Height) = ImageGen.AutoSize(ImageGen.AutoResolutions.First(r => r.Label == BoardResolution).Short, BoardAspect, multiple);
+        ImageSettings Run(string prompt, long seed, string aspect)
+        {
+            var made = JsonSerializer.Deserialize<ImageSettings>(JsonSerializer.Serialize(page))!;
+            (made.Prompt, made.Negative, made.Batch, made.InitImage, made.Seed, made.Aspect) = (prompt, "", 1, "", seed, aspect);
+            (made.Width, made.Height) = ImageGen.AutoSize(ImageGen.AutoResolutions.First(r => r.Label == BoardResolution).Short, aspect, multiple);
+            return made;
+        }
+        var run = Run(s.Picture, job.Seed, BoardAspect);
         if (run.Prompt.Length == 0)
         {
             s.Failed = "Not painted: its prompt is empty";
             return;
         }
-        s.Note = "";
-        if (s.Refer && s.Index > 0) // the first frame's people, painted again in this shot
-        {
-            var recipe = ImageGen.Recipe(run.RecipeId);
-            var loras = ImageGen.LoraFolder(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id));
-            var why = !File.Exists(_board[0].Still) ? "shot 1 has no picture yet" : ImageGen.WithReference(run, CastPicture(s.Alone) ?? _board[0].Still, loras);
-            s.Note = why.Length > 0 ? $"Painted from its text alone: {why}" : "";
-            if (why == ImageGen.NoIdentityLora && loras is not null)
-                (_sbIdentityFolder, _sbIdentity.Visibility) = (loras, Visibility.Visible);
-        }
+        var recipe = ImageGen.Recipe(run.RecipeId);
+        var loras = ImageGen.LoraFolder(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id));
+        var why = _sbCast.Count == 0 ? "" : ImageGen.WithReference(Run("", 0, BoardAspect), [], loras); // can it paint somebody from a picture at all?
+        if (why == ImageGen.NoIdentityLora && loras is not null)
+            (_sbIdentityFolder, _sbIdentity.Visibility) = (loras, Visibility.Visible);
         _sbJob = job;
-        var before = s.Still;
+        var (before, name) = (s.Still, BoardName(s));
+        s.Note = "";
         MarkBoard();
-        _sbStatus.Text = $"Painting {(s.End ? "the ending" : $"shot {s.Index + 1}")}…";
-        _imgStatusTap = (text, _) => _sbStatus.Text = $"{BoardName(s)}: {text}" + (_sbQueue.Count > 0 ? $" · {_sbQueue.Count} waiting" : "");
+        _imgStatusTap = (text, _) => _sbStatus.Text = $"{name}: {text}" + (_sbQueue.Count > 0 ? $" · {_sbQueue.Count} waiting" : "");
         try
         {
             await FreeGpuForImageAsync(run, ct);
-            var files = await PaintAsync(run, () => Toast("Not enough GPU memory: trying again with Low VRAM"), ct);
+            async Task<string?> Paint(ImageSettings settings, string what)
+            {
+                _sbStatus.Text = $"Painting {what}…";
+                var files = await PaintAsync(settings, () => Toast("Not enough GPU memory: trying again with Low VRAM"), ct);
+                return files.Select(f => f.Final).FirstOrDefault(File.Exists);
+            }
+            foreach (var face in _sbCast.Where(f => why.Length == 0 && f.Prompt.Length > 0 && !File.Exists(f.Still)).ToList())
+            {
+                name = face.Name;
+                face.Still = await Paint(Run(face.Prompt, Random.Shared.Next(), "9:16"), face.Name) ?? "";
+                ShowFaces();
+            }
+            name = BoardName(s);
+            var (key, people) = (BoardKey(s), ShotPeople(s));
+            if (people.Count > 0)
+                why = ImageGen.WithReference(run, people, loras);
+            else if (s.People.Length > 0 && why.Length == 0)
+                why = "nobody in it has a picture yet";
+            s.Note = s.People.Length > 0 && s.Index > 0 && why.Length > 0 ? $"Painted from its text alone: {why}" : "";
+            var file = await Paint(run, s.End ? "the ending" : $"shot {s.Index + 1}");
             if (s.Still != before)
                 return; // a picture was dropped on the shot meanwhile
-            if (files.Select(f => f.Final).FirstOrDefault(File.Exists) is { } file)
+            if (file is not null)
             {
                 (s.Still, s.Painted, s.Dropped) = (file, key, false);
                 LoadStill(s);
@@ -887,6 +973,14 @@ public partial class MainWindow
             (_imgStatusTap, _sbJob) = (null, null);
             MarkBoard();
         }
+    }
+
+    // The pictures a shot's people are painted from: each one's own. Several who were only seen together in the user's first frame: the whole of
+    // it, since each cut-out can hold a part of the other.
+    private IReadOnlyList<string> ShotPeople(BoardShot s)
+    {
+        var own = s.People.Select(CastPicture).OfType<string>().ToList();
+        return s.Index > 0 && s.People.Length > 0 && File.Exists(_board[0].Still) && (own.Count == 0 || own.Count > 1 && s.People.All(k => Face(k) is null)) ? [_board[0].Still] : own;
     }
 
     // The board on Video Generation: its video prompt, length and first frame filled in, and its shots and stills kept where that
@@ -924,7 +1018,7 @@ public partial class MainWindow
         [.. _board.Where(s => !s.End).Select(s => new VideoShot(s.Seconds, s.Prompt, s.Index > 0, s.Index > 0 ? s.Still : null, s.Index > 0 ? s.At : 0, s.Index > 0 ? s.Before : ""))],
         BoardScenes(), aspect);
 
-    // The board's renders (VideoGen.SavedScenes): the part's first frame, each character cut out of it where the writer saw them, every later
+    // The board's renders (VideoGen.SavedScenes): the part's first frame, each character's own picture, every later
     // shot's picture on its cut (or further in, "Picture at"), and the ending. null for a board from before this. Another picture
     // on shot 1 than the one the boxes were drawn on: its characters go by the whole picture.
     private List<VideoScene>? BoardScenes()
@@ -952,9 +1046,14 @@ public partial class MainWindow
         return made;
     }
 
-    // One of the cast cut out of the first frame where the writer saw them, by number; null without a box on this picture.
+    // The own picture of one of the cast, by number, painted or the user's; null without one.
+    private string? Face(int who) => _sbCast.ElementAtOrDefault(who - 1)?.Still is { } still && File.Exists(still) ? still : null;
+
+    // The same, or else they are cut out of the first frame where the writer saw them; null without a box on this picture.
     private string? CastPicture(int who)
     {
+        if (Face(who) is { } own)
+            return own;
         if (who < 1 || _board[0].Still != _sbBoxed || (_sbPlan?["cast"] as JsonArray)?.ElementAtOrDefault(who - 1)?["box"] is not JsonArray { Count: 4 } box)
             return null;
         var at = box.Select(v => v!.GetValue<double>()).ToArray();
@@ -1085,17 +1184,17 @@ public partial class MainWindow
             return _board.Count == 0 ? "Write the shots first" : "Every shot has your own picture; Repaint replaces one";
         Forget(PaintAllAsync(shots));
         return null;
+    }
 
-        async Task PaintAllAsync(List<BoardShot> all)
+    private async Task PaintAllAsync(List<BoardShot> all)
+    {
+        _filming = true;
+        try { await PaintCheckedAsync(all, CancellationToken.None); }
+        catch (OperationCanceledException) { }
+        finally
         {
-            _filming = true;
-            try { await PaintCheckedAsync(all, CancellationToken.None); }
-            catch (OperationCanceledException) { }
-            finally
-            {
-                _filming = false;
-                MarkBoard();
-            }
+            _filming = false;
+            MarkBoard();
         }
     }
 
@@ -1178,16 +1277,18 @@ public partial class MainWindow
             Toast(problem, "#F7C873");
     }
 
-    private sealed record SavedShot(int Seconds, string Prompt, string Action, string Summary, string Picture, string Still, string Camera, string Painted, bool Own, bool Dropped, double At = 0, string? Before = null, bool End = false, bool Refer = false, int Alone = 0);
+    private sealed record SavedShot(int Seconds, string Prompt, string Action, string Summary, string Picture, string Still, string Camera, string Painted, bool Own, bool Dropped, double At = 0, string? Before = null, bool End = false, int[]? People = null);
     private sealed record SavedBoard(string Idea, string Original, string Writer, int Seconds, string Aspect, string Resolution, string Picture, string Look,
-        string Heading, string VideoPrompt, string? Plan, long Seed, int Page, SavedShot[] Shots, string? Scene = null, string? Boxed = null, bool Film = false);
+        string Heading, string VideoPrompt, string? Plan, long Seed, int Page, SavedShot[] Shots, string? Scene = null, string? Boxed = null, bool Film = false, SavedFace[]? Cast = null);
+    private sealed record SavedFace(string Name, string Prompt, string Still);
 
     private void SaveBoardState()
     {
         _sbSave?.Stop();
         var saved = new SavedBoard(_sbIdea.Text, _sbOriginal.Text, (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? "", (int)_sbLength.SelectedItem,
             BoardAspect, BoardResolution, _sbPicture, _sbLook.Text, _sbWho.Text, _sbVideoPrompt, _sbPlan?.ToJsonString(), _sbSeed, _sbPage,
-            [.. _board.Select(s => new SavedShot(s.Seconds, s.Prompt, s.Action, s.Summary, s.Picture, s.Still, s.Camera, s.Painted, s.Own, s.Dropped, s.At, s.Before, s.End, s.Refer, s.Alone))], _sbScene, _sbBoxed, _filmBoard);
+            [.. _board.Select(s => new SavedShot(s.Seconds, s.Prompt, s.Action, s.Summary, s.Picture, s.Still, s.Camera, s.Painted, s.Own, s.Dropped, s.At, s.Before, s.End, s.People))], _sbScene, _sbBoxed, _filmBoard,
+            [.. _sbCast.Select(f => new SavedFace(f.Name, f.Prompt, f.Still))]);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_sbFile)!);
@@ -1232,15 +1333,18 @@ public partial class MainWindow
         (_sbWho.Text, _sbVideoPrompt, _sbSeed, _sbScene) = (saved.Heading, saved.VideoPrompt, saved.Seed, saved.Scene ?? "");
         (_sbBoxed, _filmBoard) = (saved.Boxed ?? saved.Picture, saved.Film);
         _sbBack.Visibility = _filmBoard && File.Exists(BoardBefore) ? Visibility.Visible : Visibility.Collapsed;
+        _sbCast.Clear();
+        _sbCast.AddRange((saved.Cast ?? []).Select(f => new BoardFace(f.Name, f.Prompt, f.Still)));
         foreach (var shot in saved.Shots)
             AddBoardShot(new BoardShot
             {
                 Index = _board.Count, Seconds = shot.Seconds, Prompt = shot.Prompt, Action = shot.Action, Summary = shot.Summary, Picture = shot.Picture,
-                Still = shot.Still, Camera = shot.Camera, Painted = shot.Painted, Own = shot.Own, Dropped = shot.Dropped, At = shot.At, Before = shot.Before ?? "", End = shot.End, Refer = shot.Refer, Alone = shot.Alone,
+                Still = shot.Still, Camera = shot.Camera, Painted = shot.Painted, Own = shot.Own, Dropped = shot.Dropped, At = shot.At, Before = shot.Before ?? "", End = shot.End, People = shot.People ?? [],
             });
         if (_board.Count > 0 && _board[0].Dropped && BoardBitmap(_board[0].Still, 320) is { } first)
             _sbPictureShape = BoardShape(first);
         _sbPage = saved.Page;
+        ShowFaces();
         if (_board.Count > 0)
             _sbStatus.Text = "Your storyboard is back.";
         ShowBoardPage();

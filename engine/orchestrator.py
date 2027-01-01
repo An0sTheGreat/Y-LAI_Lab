@@ -5040,10 +5040,15 @@ def scene_people(plan: dict[str, Any], part: dict[str, Any]) -> list[str]:
 
 
 def scene_reference(plan: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
-    """Who of the first frame a picture is painted from: "refer", somebody of the cast is in it; "alone", the only one, by number (1 is the
-    first of the cast), so their own part of the first frame is enough: shown the whole of it, the painter mixes two people's clothes."""
-    who = scene_people(plan, part)
-    return {"refer": bool(who), "alone": [c["name"] for c in plan["cast"]].index(who[0]) + 1 if len(who) == 1 else 0}
+    """Who is in a picture, by number (1 is the first of the cast): it is painted from their own pictures."""
+    names = [c["name"] for c in plan["cast"]]
+    return {"people": [names.index(n) + 1 for n in scene_people(plan, part)]}
+
+
+def scene_portrait(person: dict[str, Any], look: str) -> str:
+    """The prompt of somebody's own picture, in the look: every picture they are in is painted from it, and the video model knows them by it."""
+    return (f"{LORA_TAG.sub('', look).strip().rstrip('.')}. Full-length picture of one character: {person['look'].rstrip('.')}. Standing calmly, turned to the camera, holding nothing, "
+            "the whole body from head to feet in the picture, in front of a plain light grey wall, in even soft light. Nobody and nothing else is in the picture." + "".join(LORA_TAG.findall(look)))
 
 
 def scene_picture(plan: dict[str, Any], look: str, k: int) -> str:
@@ -5061,8 +5066,8 @@ def scene_picture(plan: dict[str, Any], look: str, k: int) -> str:
 # The launcher numbers each "<Picture name>" (first, cast1, shot2, end), drops the lines of one past H3's nine references, and rewords the
 # three "first frame"/"begins from" phrases of a picture moved into its shot (VideoGen.ScenePrompt): change them there too
 def h3_scene(plan: dict[str, Any], ending: bool = True) -> str:
-    """A storyboard as one MiniMax H3 prompt in its reference format, every shot in it: each person is a <Subject N>, tied to their own crop
-    of the first frame when they have a box, and each shot's picture is its first frame, pinned on its cut. ending: the last shot runs
+    """A storyboard as one MiniMax H3 prompt in its reference format, every shot in it: each person is a <Subject N>, tied to their own
+    picture (<Picture castN>; the launcher makes it the first frame for somebody without one), and each shot's picture is its first frame, pinned on its cut. ending: the last shot runs
     into its own picture."""
     cast, shots = plan["cast"], plan["shots"]
     number = {c["name"]: k for k, c in enumerate(cast, 1)}
@@ -5071,7 +5076,7 @@ def h3_scene(plan: dict[str, Any], ending: bool = True) -> str:
         for n in sorted(number, key=len, reverse=True):
             text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", f"<Subject {number[n]}>", text, flags=re.I)
         return re.sub(r"<Subject (\d+)>((?:,? in [^.<]*?)?,? says: <d>)", r"<Subject \1> (S\1)\2", text)
-    defs = [f"<Subject {k}> is {c['name']} in <Picture {f'cast{k}' if c.get('box') else 'first'}>: {c['look'].rstrip('.')}." for k, c in enumerate(cast, 1)]
+    defs = [f"<Subject {k}> is {c['name']} in <Picture cast{k}>: {c['look'].rstrip('.')}." for k, c in enumerate(cast, 1)]
     seen = {c["name"]: ", ".join(f"[Shot {k}]" for k, s in enumerate(shots, 1) if c["name"] in s["in_view"]) for c in cast}
     kept = [f"<Subject {number[n]}> (appears in {where}): fully_preserved - the face, hair, build and clothes stay the same." for n, where in seen.items() if where]
 
@@ -5262,31 +5267,31 @@ STORYBOARD_PLAN = """You plan a SECONDS-second video that one video model render
  "sound": "ambience and effects through the whole video", "music": "one continuous score and how it develops"}
 Rules:
 - When the idea says what happens step by step, keep every beat, camera direction and spoken line of it, in order, and add none. A new shot only where it cuts.
-- When it is only a premise, direct it: one small story that fits in SECONDS seconds, told by what people do. Somebody wants something, something turns, and the last image answers the first. About one shot for every 5 seconds, each from a camera that stands somewhere else: another size (wide, medium, close), another height and another side than the shot before, so no two pictures could be taken for each other. Each has one clear action and one camera move that has a reason, and cuts on a movement or a look. People keep their side of the frame from shot to shot. At most one short spoken line, only where it makes the story stronger. Pick what films well: one or two people, large movements that read at once, weather, fire, water, cloth and light that move; no crowds, no writing, screens or mirrors, no small work with the fingers.
+- When it is only a premise, direct it: one small story that fits in SECONDS seconds, told by what people do. Somebody wants something, something turns, and the last image answers the first. About one shot for every 5 seconds, each from a camera that stands somewhere else: another size (wide, medium, close), another height and another side than the shot before, so no two pictures could be taken for each other. Each has one clear action and one camera move that has a reason, and cuts on a movement or a look. What the story reveals (who stands behind him, what is in the box) stays out of every picture, "opening" and action before the shot that reveals it. People keep their side of the frame from shot to shot. At most one short spoken line, only where it makes the story stronger. Pick what films well: one or two people, large movements that read at once, weather, fire, water, cloth and light that move; no crowds, no writing, screens or mirrors, no small work with the fingers.
 - A follow, whip, swing or pull-back stays inside its shot.
 - Shots are 2 to 10 seconds and add up to exactly SECONDS. Count each shot's beats, the things a viewer has to follow one after the other (a leap, a blow, a fall, a look back): each takes about 2 seconds, and a spoken line as long as it takes to say. A shot of 4 seconds holds two beats; a crowded shot gets its seconds from a calm one. An idea with no cut is one shot of the whole length.
 - "opening" is the instant before the shot's "action", so the action can still happen: if she kneels down in it, the opening shows her standing; if he lights the lamp, the lamp is dark. And it is the instant after the shot before it: who was left kneeling with a flower in the right hand opens the next shot kneeling with it in the right hand, unless time has passed.
+- "ending" is where the last shot's action and camera have arrived, so it is clearly another picture than that shot's "opening": after a pull-back people are small in a wide place, after a push in the face fills the picture, after a walk they are somewhere else. Two alike pictures hold the camera still.
 - The first shot starts exactly as the picture stands. Never ask for something the picture already shows, and say first how people get from that pose into the action.
 - Name each camera move with its amplitude (small, large) and speed (slow, medium, fast). Actions run on from each other: nobody holds a pose and waits.
 - Write a spoken line as: NAME, in VOICE, says: <d>[English] the words</d>, with the language it is in.
 - With an original prompt, word "style" and every "look" as it does, but where it and the picture differ (a colour, a garment) the picture is right.
-- Everywhere but in "look", call people only by their cast names and never describe their looks. "opening" and "ending" are still pictures: no movement, sound or speech in them. They say only what is there, never what is missing or not yet: for a lamp still out, "a black, dark lamp room". Say light by where it comes from ("lit warm from behind"), never as a glow on a cheek or a hand. Name the shot size first and keep to it: a close-up is the face filling the picture, with nothing below the shoulders and nothing in the hands.
-- Seen from behind, say so twice in "opening" ("from behind, her back to us, her face out of sight"), and "shown" holds the back of the head and of the clothes, no face, eyes or glasses.
+- Everywhere but in "look", call people only by their cast names and never describe their looks. Everybody who is seen at any moment is in "cast" with a name and a look, also who is only there at the end or behind somebody else, and is in the "who" of that shot. "opening" and "ending" are still pictures: no movement, sound or speech in them. They say only what is there, never what is missing or not yet: for a lamp still out, "a black, dark lamp room". Say light by where it comes from ("lit warm from behind"), never as a glow on a cheek or a hand. Name the shot size first and keep to it: a close-up is the face filling the picture, with nothing below the shoulders and nothing in the hands.
+- Somebody seen from behind: say in "opening" that the camera is behind them, that their back is to us and that their face is out of sight, and "shown" holds the back of the head and of the clothes, no face, eyes or glasses.
 - A thing the story turns on (a flower, a sword, a letter) has one look: give its kind, size and colour in the same words every time it is in an "opening" or the "ending", and say where it is or in which hand.
-- Keep the place and its light the same between shots unless the idea goes somewhere else; then carry over the weather, the time of day and the palette."""
+- Give each place two or three things of its own that never move, each with its material and colour, and say them in the same words in every "place" there, as far as the shot sees them. Keep its light the same too, unless the idea goes somewhere else; then carry over the weather, the time of day and the palette."""
 STORYBOARD_SEEN = "You are shown the picture the video starts on, and the user's idea."
 STORYBOARD_UNSEEN = ("The video starts on the user's picture, which you can't see: go by the original prompt and the idea, and leave out \"box\".")
-STORYBOARD_NO_PICTURE = ("There is no picture yet: the first shot's \"opening\" is painted and the video starts on it. Show in it the whole of everybody "
-                         "the video keeps coming back to, face to the camera or nearly: later pictures of them are painted from it. Choose the style that suits the "
+STORYBOARD_NO_PICTURE = ("There is no picture yet: everybody is painted first, each alone, from their \"look\", so it says all of them, from hair to shoes, with its "
+                         "colours; then the first shot's \"opening\", which the video starts on. Choose the style that suits the "
                          "story when the idea names none: the medium, the line or the lens, the light and the palette. Leave out \"box\".")
 # A look at each painted picture before the render: a fault in a picture is a fault in the whole shot that starts on it
-STORYBOARD_CHECK = """You check a painted picture before a video model brings it to life. You get PAINTED, what it must show, and, when there is one, FIRST: the picture that says how the people look. Reply with JSON only:
+STORYBOARD_CHECK = """You check a painted picture before a video model brings it to life. You get a picture of each person in it that says how they look, then PAINTED and what it must show. Reply with JSON only:
 {"seen": "what PAINTED shows, in two sentences: how close the camera is, who is there, each person's pose, what each hand holds, the light",
  "faults": [{"what": "one fault", "serious": true or false}],
- "fix": "when a fault is serious: one or two sentences to add to its description so it is painted right; say what must be there, never what must not"BOXES}
-Serious: a person too many or missing; somebody with another face, age, hair or clothes than in FIRST, or wearing what belongs to somebody else; a thing the shot is about that is missing, in the wrong hand or held by nobody; a third arm, a missing hand, a body or a blade bent or passing through something it shouldn't; a distance or side of the camera that is clearly another one (a whole body where a close-up is asked for, a face where the back is asked for); the thing the shot is about in another colour or of another kind; a lamp or fire that is lit but must be out, or the other way round; letters, a border or several panels in the picture.
+ "fix": "when a fault is serious: one or two sentences to add to its description so it is painted right; say what must be there, never what must not"}
+Serious: a person too many or missing; somebody with another face, age, hair or clothes than in their own picture, or wearing what belongs to somebody else; a thing the shot is about that is missing, in the wrong hand or held by nobody; a third arm, a missing hand, a body or a blade bent or passing through something it shouldn't; a distance or side of the camera that is clearly another one (a whole body where a close-up is asked for, a face where the back is asked for); the thing the shot is about in another colour or of another kind; a lamp or fire that is lit but must be out, or the other way round; letters, a border or several panels in the picture.
 Not serious: a slightly different pose, angle, background or weather, a detail of cloth, anything you aren't sure of. A good picture has no faults: say so with an empty list."""
-STORYBOARD_BOXES = (",\n \"boxes\": {\"each person's name\": [left, top, right, bottom] as fractions of PAINTED, tight around the whole person}")
 STORYBOARD_CHANGE = ("You change one part of a planned video as the user asks. You get the people in it, the part as JSON and the change. Reply with "
                      "that JSON only, the same keys, changed as asked and otherwise in the same words. \"opening\" and \"picture\" are frozen still "
                      "pictures: the shot size first, then each person's pose, what each hand holds and where they look, with no movement, sound or "
@@ -5401,37 +5406,34 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
     shots = [{**made, "cut": k > 0, "camera": s["camera"], "action": s["action"], "summary": s["summary"], **scene_reference(plan, s), "still_at": 0.0,
               "picture": "" if own and not k else scene_picture(plan, look, k)} for k, (s, made) in enumerate(zip(plan["shots"], storyboard_shots(plan)))]
     ending = plan["ending"]
-    return {"look": look, "plan": plan, "scenes": storyboard_scenes(plan), "saw_picture": sees, "shots": shots,
+    return {"look": look, "plan": plan, "cast": [{"name": c["name"], "picture": "" if c.get("box") or own and not sees else scene_portrait(c, look)} for c in plan["cast"]], "scenes": storyboard_scenes(plan), "saw_picture": sees, "shots": shots,
             "video_prompt": "\n".join(f"Shot {k} ({s['seconds']} s), {s['framing'].rstrip('.')}: {spoken(s['action'])}" for k, s in enumerate(plan["shots"], 1)),
             **({"ending": {"camera": ending["camera"], **scene_reference(plan, ending), "picture": scene_picture(plan, look, len(shots))}} if ending["picture"] else {})}
 
 
 def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
-    """Each painted picture of a storyboard ("check": its plan, "first": shot 1's picture, "pictures": an index and a data URL each) read by
-    the writer's model against what it must show: its serious faults and the words that should mend them. A painted first picture also
-    gives the people their boxes, so the plan and the scene come back with them. "blind": why nothing was looked at."""
+    """Each painted picture of a storyboard ("check": its plan, "cast": everybody's own picture by number, "first": shot 1's for who has
+    none, "pictures": an index and a data URL each) read by the writer's model against what it must show: its serious faults and the
+    words that should mend them. "blind": why nothing was looked at."""
     asked = request["check"]
-    plan, first = asked["plan"], str(asked.get("first") or "")
+    plan, first, looks = asked["plan"], str(asked.get("first") or ""), asked.get("cast") or []
     if blind := vision_problem(config, role):
         return {"checks": [], "blind": blind}
-    ask, checks, made = storyboard_model(config, role, think=500), [], {}
+    ask, checks = storyboard_model(config, role, think=500), []
     show = lambda name, url: [{"type": "text", "text": f"{name}:"}, {"type": "image_url", "image_url": {"url": url}}]
     for picture in asked["pictures"]:
         k = int(picture["index"])
         print(f"Storyboard: checking {'the ending' if k == len(plan['shots']) else f'shot {k + 1}'}", flush=True)
-        boxes = not k and bool(plan["cast"])
-        said = plan_json(ask(STORYBOARD_CHECK.replace("BOXES", STORYBOARD_BOXES if boxes else ""),
-                             [*(show("FIRST", first) if k and first and scene_people(plan, plan["shots"][k] if k < len(plan["shots"]) else plan["ending"]) else []),
-                              *show("PAINTED", picture["picture"]), {"type": "text", "text": f"PAINTED must show: {scene_picture(plan, '', k)}"}]))
+        who = scene_reference(plan, plan["shots"][k] if k < len(plan["shots"]) else plan["ending"])["people"]
+        known = [show(f"How {plan['cast'][n - 1]['name'].upper()} looks", looks[n - 1]) for n in who if n <= len(looks) and looks[n - 1]]
+        if who and not known and k and first:
+            known = [show("How the people look", first)]
+        said = plan_json(ask(STORYBOARD_CHECK, [*(part for shown in known for part in shown), *show("PAINTED", picture["picture"]),
+                                                {"type": "text", "text": f"PAINTED must show: {scene_picture(plan, '', k)}"}]))
         faults = said.get("faults") if isinstance(said.get("faults"), list) else []
         faults = [str(f.get("what") or "").strip() for f in faults if isinstance(f, dict) and f.get("serious") is True]
         checks.append({"index": k, "seen": str(said.get("seen") or ""), "faults": [f for f in faults if f], "fix": str(said.get("fix") or "").strip() if faults else ""})
-        if boxes and isinstance(said.get("boxes"), dict):
-            bare = lambda name: str(name).strip().lower().removeprefix("the ")  # a model answers "robot" for "the robot"
-            found = {bare(n): picture_box(b) for n, b in said["boxes"].items()}
-            plan["cast"] = [{**c, **({"box": box} if (box := found.get(bare(c["name"]))) else {})} for c in plan["cast"]]
-            made = {"plan": plan, "scenes": storyboard_scenes(plan)}
-    return {"checks": checks, **made}
+    return {"checks": checks}
 
 
 def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:

@@ -83,53 +83,49 @@ public partial class MainWindow
     }
 
     // Paints these shots' pictures and has the writer's model look at each: one with a serious fault is painted again with the words that
-    // should mend it, at most StillRepaints times, and the try with the fewest faults stays. Shot 1 is settled first: the people in the
-    // others are painted from it. Throws OperationCanceledException once Cancel was pressed.
+    // should mend it, at most StillRepaints times, and the try with the fewest faults stays. Throws OperationCanceledException once Cancel was pressed.
     private async Task PaintCheckedAsync(IReadOnlyList<BoardShot> shots, CancellationToken ct)
     {
-        foreach (var group in new[] { shots.Where(s => s.Index == 0), shots.Where(s => s.Index > 0) })
+        var todo = shots.ToList();
+        var words = todo.ToDictionary(s => s, s => s.Picture);
+        var best = new Dictionary<BoardShot, (string Still, string Words, IReadOnlyList<string> Faults)>();
+        for (var round = 0; todo.Count > 0; round++)
         {
-            var todo = group.ToList();
-            var words = todo.ToDictionary(s => s, s => s.Picture);
-            var best = new Dictionary<BoardShot, (string Still, string Words, IReadOnlyList<string> Faults)>();
-            for (var round = 0; todo.Count > 0; round++)
+            foreach (var s in todo)
+                QueueBoard(new BoardJob(s, null, _sbSeed + round));
+            while (_sbPumping)
+                await Task.Delay(250, ct);
+            if (_sbStopped)
+                throw new OperationCanceledException();
+            var painted = todo.Where(s => s.Failed.Length == 0 && File.Exists(s.Still)).ToList();
+            var said = await CheckStillsAsync(painted);
+            if (_sbStopped)
+                throw new OperationCanceledException();
+            todo = [];
+            foreach (var s in painted)
             {
-                foreach (var s in todo)
-                    QueueBoard(new BoardJob(s, null, _sbSeed + round));
-                while (_sbPumping)
-                    await Task.Delay(250, ct);
-                if (_sbStopped)
-                    throw new OperationCanceledException();
-                var painted = todo.Where(s => s.Failed.Length == 0 && File.Exists(s.Still)).ToList();
-                var said = await CheckStillsAsync(painted);
-                if (_sbStopped)
-                    throw new OperationCanceledException();
-                todo = [];
-                foreach (var s in painted)
-                {
-                    var (faults, fix) = said.GetValueOrDefault(s, ([], ""));
-                    if (!best.TryGetValue(s, out var b) || faults.Count < b.Faults.Count)
-                        best[s] = (s.Still, s.Picture, faults);
-                    if (faults.Count == 0 || round == StillRepaints)
-                        continue;
-                    Log($"Storyboard: {BoardName(s)} is painted again: {string.Join("; ", faults)}");
-                    s.Text!.Text = $"{words[s]} {fix}".Trim();
-                    todo.Add(s);
-                }
+                var (faults, fix) = said.GetValueOrDefault(s, ([], ""));
+                if (!best.TryGetValue(s, out var b) || faults.Count < b.Faults.Count)
+                    best[s] = (s.Still, s.Picture, faults);
+                if (faults.Count == 0 || round == StillRepaints)
+                    continue;
+                Log($"Storyboard: {BoardName(s)} is painted again: {string.Join("; ", faults)}");
+                s.Text!.Text = $"{words[s]} {fix}".Trim();
+                todo.Add(s);
             }
-            foreach (var (s, b) in best)
-            {
-                s.Text!.Text = b.Words;
-                (s.Still, s.Painted) = (b.Still, BoardKey(s));
-                s.Note = b.Faults.Count > 0 ? "Look at this one: " + string.Join("; ", b.Faults) : s.Note;
-                LoadStill(s);
-            }
+        }
+        foreach (var (s, b) in best)
+        {
+            s.Text!.Text = b.Words;
+            (s.Still, s.Painted) = (b.Still, BoardKey(s));
+            s.Note = b.Faults.Count > 0 ? "Look at this one: " + string.Join("; ", b.Faults) : s.Note;
+            LoadStill(s);
         }
         MarkBoard();
     }
 
     // What is seriously wrong with these shots' pictures, and the words to mend it, as the writer's model sees them; nothing for a writer that
-    // can't see, or whose look failed: the pictures stand. Looking at shot 1 also finds its people, for their own references (BoardScenes).
+    // can't see, or whose look failed: the pictures stand.
     private async Task<Dictionary<BoardShot, (IReadOnlyList<string> Faults, string Fix)>> CheckStillsAsync(IReadOnlyList<BoardShot> shots)
     {
         var found = new Dictionary<BoardShot, (IReadOnlyList<string>, string)>();
@@ -140,10 +136,12 @@ public partial class MainWindow
         MarkBoard();
         try
         {
-            var still = _board[0].Still;
+            var (still, cast) = (_board[0].Still, new JsonArray());
+            for (var k = 1; k <= _sbCast.Count; k++)
+                cast.Add(CastPicture(k) is { } face ? ChatCopy(face).DataUrl : "");
             var made = await AskBoardAsync(new JsonObject { ["check"] = new JsonObject
             {
-                ["plan"] = _sbPlan.DeepClone(), ["first"] = File.Exists(still) ? ChatCopy(still).DataUrl : null,
+                ["plan"] = _sbPlan.DeepClone(), ["cast"] = cast, ["first"] = File.Exists(still) ? ChatCopy(still).DataUrl : null,
                 ["pictures"] = new JsonArray([.. shots.Select(s => new JsonObject { ["index"] = s.Index, ["picture"] = ChatCopy(s.Still).DataUrl })]),
             } }, cts.Token);
             if (Str(made, "blind") is { Length: > 0 } blind)
@@ -151,8 +149,6 @@ public partial class MainWindow
             foreach (var check in made.GetProperty("checks").EnumerateArray())
                 if (shots.FirstOrDefault(s => s.Index == check.GetProperty("index").GetInt32()) is { } s)
                     found[s] = ([.. check.GetProperty("faults").EnumerateArray().Select(f => f.GetString()!)], Str(check, "fix"));
-            if (made.TryGetProperty("plan", out var plan))
-                (_sbPlan, _sbScene, _sbBoxed) = (JsonNode.Parse(plan.GetRawText()), made.GetProperty("scenes").GetRawText(), still);
         }
         catch (OperationCanceledException) { _sbStopped = true; }
         catch (Exception x) when (x is ComfyException or IOException or JsonException or InvalidOperationException or KeyNotFoundException or System.ComponentModel.Win32Exception)

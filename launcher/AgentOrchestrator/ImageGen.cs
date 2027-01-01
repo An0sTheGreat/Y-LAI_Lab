@@ -54,7 +54,7 @@ internal sealed class ImageSettings
     // a GPU budget in GiB (--max-vram) after a run ran out of GPU memory even with Low VRAM: the weights past it stay in RAM and
     // stream in, leaving room for the run's buffers (about 30% slower); 0 = none. Set by the app for this session, never saved.
     [System.Text.Json.Serialization.JsonIgnore] public double MaxVramGb { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore] public string RefImage { get; set; } = ""; // a picture whose people the run paints again (ImageGen.WithReference), "" = none
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> RefImages { get; set; } = []; // pictures whose people the run paints again (ImageGen.WithReference)
     public double Strength { get; set; } = 0.75;
     public string InitImage { get; set; } = ""; // "" = text to image
     public string LocalModel { get; set; } = ""; // a main model from the user's models folder in place of the recipe's download
@@ -678,14 +678,14 @@ internal static class ImageGen
 
     public const string NoIdentityLora = "its character LoRA isn't installed";
 
-    // s set to paint picture's people again; why it can't ("" when it can: s is unchanged otherwise). loraDir: the recipe's LoRA folder (LoraFolder).
-    public static string WithReference(ImageSettings s, string picture, string? loraDir)
+    // s set to paint the pictures' people again; why it can't ("" when it can: s is unchanged otherwise). loraDir: the recipe's LoRA folder (LoraFolder).
+    public static string WithReference(ImageSettings s, IReadOnlyList<string> pictures, string? loraDir)
     {
         if (s.RecipeId != "krea-2-turbo" || s.SharedModel.Length > 0 || s.RemoteModel.Length > 0)
             return "only Krea 2 on this PC paints from a picture";
         if (loraDir is null || !File.Exists(Path.Combine(loraDir, IdentityLora.Path)))
             return NoIdentityLora;
-        (s.RefImage, s.Loras) = (picture, [new(IdentityLora.Path, 1), .. s.Loras]);
+        (s.RefImages, s.Loras) = (pictures, [new(IdentityLora.Path, 1), .. s.Loras]);
         return "";
     }
 
@@ -729,7 +729,7 @@ internal static class ImageGen
             request["lora"] = loras;
         if (G("--strength") is { } strength) // the start image itself goes as base64 "init_image" (MainWindow reads the file)
             request["strength"] = double.Parse(strength, CultureInfo.InvariantCulture);
-        if (s.RefImage.Length > 0) // the picture itself goes as base64 "ref_images", as the start image does
+        if (s.RefImages.Count > 0) // the pictures themselves go as base64 "ref_images", as the start image does
             request["ref_image_args"] = "preset=krea2_edit,pass_to_vlm=false";
         return (context, request);
     }
@@ -1023,14 +1023,14 @@ internal static class ImageGen
         var refDir = Directory.CreateTempSubdirectory("ao-reference-").FullName;
         try
         {
-            string Why(ImageSettings s) => WithReference(s, "first.png", refDir);
+            string Why(ImageSettings s) => WithReference(s, ["first.png", "second.png"], refDir);
             ImageSettings Krea() => new() { RecipeId = "krea-2-turbo", Prompt = "a keeper", Loras = [.. Enumerable.Range(0, MaxLoras).Select(i => new LoraPick($"{i}.safetensors"))] };
             var bare = Krea();
-            Check(Why(bare) == "its character LoRA isn't installed" && bare is { RefImage: "", Loras.Count: MaxLoras } && !ServerArgs(kreaRecipe, bare, Paths(kreaRecipe, "", [], root)).Request.ContainsKey("ref_image_args"),
+            Check(Why(bare) == "its character LoRA isn't installed" && bare is { RefImages.Count: 0, Loras.Count: MaxLoras } && !ServerArgs(kreaRecipe, bare, Paths(kreaRecipe, "", [], root)).Request.ContainsKey("ref_image_args"),
                 "reference: without the LoRA the picture is painted from its text");
             File.WriteAllBytes(Path.Combine(refDir, IdentityLora.Path), [0]);
             var seen = Krea();
-            Check(Why(seen) == "" && seen is { RefImage: "first.png", Loras: [{ File: "krea2_identity_edit_v1_1_r64.safetensors", Strength: 1 }, { File: "0.safetensors" }, ..] } && Krea().Loras.Count == MaxLoras,
+            Check(Why(seen) == "" && seen is { RefImages: ["first.png", "second.png"], Loras: [{ File: "krea2_identity_edit_v1_1_r64.safetensors", Strength: 1 }, { File: "0.safetensors" }, ..] } && Krea().Loras.Count == MaxLoras,
                 "reference: the identity LoRA goes first, so five picked LoRAs don't push it out");
             File.WriteAllBytes(Path.Combine(refDir, "Krea2_HMNSFW_AIO.safetensors"), [0]);
             var sent = ServerArgs(kreaRecipe, seen, [.. Paths(kreaRecipe, "", [], root).Select((p, i) => kreaRecipe.Files[i].Flag == LoraFlag ? Path.Combine(refDir, "Krea2_HMNSFW_AIO.safetensors") : p)], refDir).Request;

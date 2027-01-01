@@ -3135,12 +3135,13 @@ class ChatTests(unittest.TestCase):
         self.assertIn("When it is only a premise, direct it", asked[0][0]["content"])
         self.assertEqual(made["look"], "Soft gouache anime <lora:style:1>")
         self.assertEqual([s["cut"] for s in made["shots"]], [False, True, True, True])
-        self.assertEqual([s["refer"] for s in made["shots"]], [True, True, False, True])
+        self.assertEqual([s["people"] for s in made["shots"]], [[1], [1], [], [1]])
+        self.assertEqual(made["cast"], [{"name": "the keeper", "picture": ""}])  # seen in the user's picture: cut out of it
         self.assertEqual([s["seconds"] for s in made["shots"]], [6, 4, 4, 6])
         self.assertEqual(made["shots"][0]["picture"], "")  # the user's own
         self.assertTrue(made["shots"][1]["picture"].startswith("Soft gouache anime. Wide shot."))
         self.assertTrue(made["shots"][1]["picture"].endswith("<lora:style:1>"))
-        self.assertEqual((made["ending"]["refer"], made["saw_picture"]), (False, True))
+        self.assertEqual((made["ending"]["people"], made["saw_picture"]), ([], True))
         self.assertIn("the whole lighthouse", made["ending"]["picture"])
         self.assertEqual([{"most": m, "from": a, "shots": n, "seconds": s} for m, a, n, s in ((8, 0, 1, 6), (8, 1, 2, 8), (8, 3, 1, 6), (10, 0, 2, 10), (10, 2, 2, 10), (20, 0, 4, 20))]
                          , [{k: v for k, v in s.items() if k != "prompt"} for s in made["scenes"]])  # every way to cut it, by the longest part the card may hold
@@ -3155,6 +3156,20 @@ class ChatTests(unittest.TestCase):
         self.assertIn("holds a lit lantern", made["shots"][0]["picture"])
         self.assertFalse(made["saw_picture"])
         self.assertNotIn("box", made["plan"]["cast"][0])  # nothing was there to measure
+        portrait = made["cast"][0]["picture"]  # painted first, on its own: every picture with her is painted from it
+        self.assertTrue(portrait.startswith("Soft gouache anime. "), portrait)
+        self.assertIn("grey curls under a purple cap", portrait)
+        self.assertIn("from head to feet", portrait)
+        self.assertNotIn("lantern", portrait)
+
+    def test_storyboard_portraits_are_for_who_the_users_picture_does_not_show(self):
+        both = {**self.KEEPER, "cast": [*self.KEEPER["cast"], {"name": "the sailor", "look": "a tall bearded man"}]}
+        with self._board_writer(both):
+            made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        self.assertEqual([bool(c["picture"]) for c in made["cast"]], [False, True])
+        with self._board_writer(both), patch.object(orchestrator, "vision_problem", lambda *a: "it has no eyes"):  # nobody knows who is in it: painting them from words would contradict it
+            made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        self.assertEqual((made["saw_picture"], [c["picture"] for c in made["cast"]]), (False, ["", ""]))
 
     def test_storyboard_keeps_the_writers_seconds_under_a_long_line(self):
         line = "The keeper says: <d>[Japanese] ここまで来られたのは運が良かったな…だが、すべてはここで終わる。</d> Then: <d>[Japanese] させるか！アガソーン王国は渡さない！</d>"
@@ -3166,30 +3181,26 @@ class ChatTests(unittest.TestCase):
     def test_storyboard_check_reads_each_picture_against_its_shot(self):
         plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
         faulty = {"seen": "two women", "faults": [{"what": "a second woman stands behind her", "serious": True}, {"what": "the rope is missing", "serious": False}], "fix": "She is alone on the stairs."}
-        request = {"check": {"plan": plan, "first": "data:image/png;base64,AAAA", "pictures": [{"index": 1, "picture": "data:image/png;base64,BBBB"}, {"index": 2, "picture": "data:image/png;base64,CCCC"}]}}
+        request = {"check": {"plan": plan, "cast": ["data:image/png;base64,AAAA"], "first": "data:image/png;base64,DDDD",
+                             "pictures": [{"index": 1, "picture": "data:image/png;base64,BBBB"}, {"index": 2, "picture": "data:image/png;base64,CCCC"}]}}
         with self._board_writer(faulty, "I can't say") as asked:
             made = orchestrator.storyboard_check({}, "planner", request)
         people = {**self.KEEPER, "cast": [*self.KEEPER["cast"], {"name": "the sailor", "look": "a tall bearded man"}]}
         people["shots"] = [{**s, "who": ["the keeper", "the sailor"] if k == 1 else s["who"]} for k, s in enumerate(self.KEEPER["shots"])]
         with self._board_writer(people):
             board = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
-        # 1: the first of the cast alone, painted from their own part of the first frame; 0: nobody, or more than one
-        self.assertEqual(([s["alone"] for s in board["shots"]], board["ending"]["alone"]), ([1, 0, 0, 1], 0))
+        self.assertEqual(([s["people"] for s in board["shots"]], board["ending"]["people"]), ([[1], [1, 2], [], [1]], []))  # by number
         self.assertEqual(made["checks"], [{"index": 1, "seen": "two women", "faults": ["a second woman stands behind her"], "fix": "She is alone on the stairs."},
                                           {"index": 2, "seen": "", "faults": [], "fix": ""}])  # an answer that isn't the JSON passes the picture
         shown = asked[0][-1]["content"]
         self.assertEqual([p["image_url"]["url"][-4:] for p in shown if p["type"] == "image_url"], ["AAAA", "BBBB"])  # who is who, then the painted one
+        self.assertIn("THE KEEPER", shown[0]["text"])
         self.assertIn(orchestrator.scene_picture(plan, "", 1), shown[-1]["text"])
-
-    def test_storyboard_check_finds_the_people_of_a_painted_first_frame(self):
-        plan = orchestrator.scene_plan(json.dumps({**self.KEEPER, "cast": [{k: v for k, v in c.items() if k != "box"} for c in self.KEEPER["cast"]]}))
-        self.assertNotIn("<Picture cast1>", orchestrator.h3_scene(plan))
-        request = {"check": {"plan": plan, "first": "", "pictures": [{"index": 0, "picture": "data:image/png;base64,AAAA"}]}}
-        with self._board_writer({"faults": [], "boxes": {"Keeper": [250, 100, 600, 980], "a ghost": [0, 0, 1, 1]}}) as asked:
-            made = orchestrator.storyboard_check({}, "planner", request)
-        self.assertEqual(made["plan"]["cast"][0]["box"], [0.25, 0.1, 0.6, 0.98])  # a local model's thousandths
-        self.assertIn("<Picture cast1>", made["scenes"][-1]["prompt"])
-        self.assertEqual(sum(p["type"] == "image_url" for p in asked[0][-1]["content"]), 1)
+        self.assertEqual([p["image_url"]["url"][-4:] for p in asked[1][-1]["content"] if p["type"] == "image_url"], ["CCCC"])  # nobody is in it
+        del request["check"]["cast"]  # nobody was cut out of the user's picture: the whole of it says who is who
+        with self._board_writer(faulty, faulty) as asked:
+            orchestrator.storyboard_check({}, "planner", request)
+        self.assertEqual([p["image_url"]["url"][-4:] for p in asked[0][-1]["content"] if p["type"] == "image_url"], ["DDDD", "BBBB"])
 
     def test_storyboard_model_caps_a_local_models_thinking(self):
         sent, loads = [], []
@@ -3287,7 +3298,7 @@ class ChatTests(unittest.TestCase):
         with self._board_writer({"camera": "side view", "opening": "Side view. The keeper kneels", "action": "The keeper kneels and lights the lamp."}) as asked:
             made = orchestrator.storyboard_revise({}, "planner", revise(1, "she kneels"))
         self.assertIn("she kneels", asked[0][-1]["content"])
-        self.assertEqual((made["camera"], made["action"], made["refer"]), ("side view", "The keeper kneels and lights the lamp.", True))
+        self.assertEqual((made["camera"], made["action"], made["people"]), ("side view", "The keeper kneels and lights the lamp.", [1]))
         self.assertTrue(made["picture"].startswith("Gouache. Side view. The keeper kneels."))
         self.assertIn("<Subject 1> kneels and lights the lamp.", made["scenes"][-1]["prompt"])
         self.assertIn("\nGouache, with fluid motion", made["scenes"][-1]["prompt"])  # the Look as the user left it, without its tags
@@ -3370,7 +3381,7 @@ class ChatTests(unittest.TestCase):
         for box in (None, [0.1, 0.2], [0.5, 0, 0.4, 1], [0, 0, 1.4, 1], [0, 0, "1", 1], "left"):
             plan = orchestrator.scene_plan(json.dumps({**self.KEEPER, "cast": [{**self.KEEPER["cast"][0], "box": box}]}))
             self.assertNotIn("box", plan["cast"][0])
-            self.assertIn("<Subject 1> is the keeper in <Picture first>:", orchestrator.h3_scene(plan))
+        self.assertEqual(orchestrator.scene_plan(json.dumps({**self.KEEPER, "cast": [{**self.KEEPER["cast"][0], "box": [250, 100, 600, 980]}]}))["cast"][0]["box"], [0.25, 0.1, 0.6, 0.98])  # thousandths
         two = {**self.KEEPER, "cast": [self.KEEPER["cast"][0], {"name": "the keeper's son", "look": "a tall boy"}]}
         two["shots"] = [{**self.KEEPER["shots"][0], "who": ["the keeper", "The keeper's son"], "action": "The keeper waves to the keeper's son."}, *self.KEEPER["shots"][1:]]
         self.assertIn("<Subject 1> waves to <Subject 2>.", orchestrator.h3_scene(orchestrator.scene_plan(json.dumps(two))))

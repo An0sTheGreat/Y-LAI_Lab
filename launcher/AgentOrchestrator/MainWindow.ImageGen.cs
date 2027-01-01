@@ -2122,8 +2122,8 @@ public partial class MainWindow
             ImageGen.LoraFolder(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, picks)); // the Extra LoRA's folder with the switch off too
         if (run.InitImage.Length > 0)
             request["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(run.InitImage, ct));
-        if (run.RefImage.Length > 0)
-            request["ref_images"] = new JsonArray(Convert.ToBase64String(await File.ReadAllBytesAsync(run.RefImage, ct)));
+        if (run.RefImages.Count > 0)
+            request["ref_images"] = new JsonArray([.. run.RefImages.Select(p => (JsonNode)Convert.ToBase64String(File.ReadAllBytes(p)))]);
         var mark = SdMark(); // only this generation's log lines are read for its error
         JsonNode? job = null;
         string? error = null, why = null;
