@@ -5350,6 +5350,7 @@ def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]
     part |= {"in_view": fresh["in_view"], **{key: fresh[key] for key in keys}}
     shot["action"] = read["shots"][0]["action"]
     look = str(change.get("look") or "").strip() or plan["look"]
+    plan["look"] = LORA_TAG.sub("", look).strip()
     return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scene": storyboard_scene(plan),
             "refer": bool({c["name"] for c in plan["cast"]} & set(part["in_view"])), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
 
@@ -8674,8 +8675,8 @@ def _run() -> int:
                         "(base_url, model, key_env, defaults) as the last line")
     parser.add_argument("--split-video", type=Path, help="Plan a video's shots: a JSON request (worker, prompt, seconds, fps); "
                         "prints {\"shots\": [...]} as the last line and leaves the model loaded")
-    parser.add_argument("--storyboard", type=Path, help="The Storyboard tab: a JSON request (worker, idea, look, seconds, fps, "
-                        "has_picture, or revise); prints the plan as the last line and leaves the model loaded")
+    parser.add_argument("--storyboard", type=Path, help="The Storyboard tab: a JSON request (worker, idea, look, seconds, "
+                        "has_picture, picture, or revise); prints the plan as the last line and leaves the model loaded")
     parser.add_argument("--only-loaded", action="store_true", help="With --api-target: fail with 'busy:' instead of loading a local model")
     args = parser.parse_args()
     if args.unload_local:

@@ -3210,6 +3210,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual((made["camera"], made["action"], made["refer"]), ("side view", "The keeper kneels and lights the lamp.", True))
         self.assertTrue(made["picture"].startswith("Gouache. Side view. The keeper kneels."))
         self.assertIn("<Subject 1> kneels and lights the lamp.", made["scene"])
+        self.assertIn("\nGouache, with fluid motion", made["scene"])  # the Look as the user left it, without its tags
         self.assertIn("kneels", made["prompt"])
         self.assertEqual(made["plan"]["shots"][1]["place"], "A dark glass lamp room")  # left out of the reply: as it was
         with self._board_writer({"camera": "from above", "picture": "The lighthouse from above"}):

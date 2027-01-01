@@ -1244,8 +1244,11 @@ public partial class MainWindow
         }
         _vidBoardNote.Text = v.Model != VideoGen.MiniMaxH3 ? "Choose MiniMax H3 to use these stills."
             : !v.UsePlanner || !v.SplitShots ? "Turn on the shot planner and Split long videos into shots to use these stills."
-            : "Generate uses these. Reset to change the prompt, length or first frame.";
+            : BoardUse(v.Seconds);
     }
+
+    internal static string BoardUse(int seconds) => (seconds <= VideoGen.MaxSeconds ? "Generate makes one video of these, at Quality or the most your graphics card can hold for this length." : "Generate uses these.")
+        + " Reset to change the prompt, length or first frame.";
 
     // Takes the storyboard off the tab (the saved files and the Storyboard tab's board stay): no prompt or first frame, nothing locked.
     internal void ResetVideoStoryboard()
