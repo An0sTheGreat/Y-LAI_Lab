@@ -310,6 +310,29 @@ public partial class MainWindow
         return _videoQueue.Count == 0;
     }
 
+    private async Task<ComfyServer> StartVideoServerAsync(ComfyRunner runner, VideoEngine engine, CancellationToken ct)
+    {
+        SetVideoState(0, "Starting ComfyUI server…");
+        var start = Stopwatch.GetTimestamp();
+        var srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
+        Log($"Video time: ComfyUI {(srv.Ours ? "started" : "answered (Comfy Desktop's)")} in {VideoTook(start)}");
+        return srv;
+    }
+
+    // One render on the run's ComfyUI. Ours can crash while it loads a model (an access violation, now and then): it is started again and the
+    // render tried once more, so a film's story and pictures aren't lost to it.
+    private async Task<string> RenderAsync(ComfyRunner runner, Func<ComfyServer, Task<string>> render, CancellationToken ct)
+    {
+        var srv = _videoServer!;
+        try { return await render(srv); }
+        catch (ComfyGoneException x) when (srv.Ours && !ct.IsCancellationRequested && CurrentVideoEngine() is not null)
+        {
+            Log($"Video: {x.Message} Starting it again for one more try (its last words are in {ComfyRunner.LogPath})");
+            await srv.StopAsync();
+            return await render(await StartVideoServerAsync(runner, CurrentVideoEngine()!, ct));
+        }
+    }
+
     private async Task RunVideoSegmentAsync(CancellationToken ct)
     {
         if (VideoOnPrimary && _videoQueue[0].OutFolder is null)
@@ -354,10 +377,7 @@ public partial class MainWindow
             {
                 if (warm is not null)
                     await warm.StopAsync(); // it stopped answering: gone, or stuck
-                SetVideoState(0, "Starting ComfyUI server…");
-                var serverStart = Stopwatch.GetTimestamp();
-                srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
-                Log($"Video time: ComfyUI {(srv.Ours ? "started" : "answered (Comfy Desktop's)")} in {VideoTook(serverStart)}");
+                srv = await StartVideoServerAsync(runner, engine, ct);
             }
             var template = VideoGen.LoadTemplate();
             while (_videoQueue.Count > 0)
@@ -372,9 +392,9 @@ public partial class MainWindow
                     {
                         var job = next.Job; // another PC's job too: planned here (GenerateVideoForShareAsync)
                         if (job.Shots is { Count: > 1 })
-                            mp4 = await RenderShotsAsync(runner, srv, template, next, one.Token);
+                            mp4 = await RenderShotsAsync(runner, template, next, one.Token);
                         else if (job.Parts is { Count: > 1 })
-                            mp4 = await RenderPartsAsync(runner, srv, template, next, one.Token);
+                            mp4 = await RenderPartsAsync(runner, template, next, one.Token);
                         else
                         {
                             var size = ""; // a storyboard in one pass: its size, in the status line
@@ -383,9 +403,9 @@ public partial class MainWindow
                                 var (w, h) = await SceneSizeAsync(scene.Pictures[0].Path, job.Megapixels, job.Seconds);
                                 (job, size, frame) = (job with { Scene = scene with { Width = w, Height = h } }, $" · {w}×{h}", null);
                             }
-                            mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, Encoder = _settings.VideoGen.TextEncoder, Mode = _settings.VideoGen.Mode, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
+                            mp4 = await RenderAsync(runner, now => runner.RenderAsync(now, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, Encoder = _settings.VideoGen.TextEncoder, Mode = _settings.VideoGen.Mode, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
                                 next.Job.FirstFrame is { Length: > 0 } start ? start : null, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step + size)), one.Token,
-                                removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)), pictures: job.Scene?.Pictures.Select(p => p.Path).ToList());
+                                removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)), pictures: job.Scene?.Pictures.Select(p => p.Path).ToList()), one.Token);
                             if (job.Sent.Length > 0) // the sidecar keeps the prompt as typed (the gallery, a reused plan) and H3's rewrite beside it
                                 StampSent(mp4, job);
                             if (next.OutFolder is null && _settings.VideoGen.OnTwos) // this PC's video: another PC's job keeps its own timing
@@ -441,6 +461,7 @@ public partial class MainWindow
         }
         finally
         {
+            srv = _videoServer ?? srv; // started again after a crash (RenderAsync)
             var keep = srv is { Ours: true } && error is null && !forChat && WarmFor > TimeSpan.Zero; // a chat's model comes back now
             if (keep)
                 KeepVideoWarm(srv!);

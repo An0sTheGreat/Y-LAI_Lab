@@ -14,7 +14,8 @@ namespace AgentOrchestrator;
 // InputDir/OutputDir: its --input-directory and --output-directory (null: not known), where RenderAsync's removeCopies deletes its files.
 internal sealed record ComfyServer(string BaseUrl, bool Ours, Func<Task> StopAsync, string? InputDir = null, string? OutputDir = null);
 
-internal sealed class ComfyException(string message) : Exception(message);
+internal class ComfyException(string message) : Exception(message);
+internal sealed class ComfyGoneException(string message) : ComfyException("ComfyUI stopped answering: " + message); // it crashed, or was stopped
 
 // The ComfyUI client: Desktop's server when it answers, else a hidden one of our own on a free port; a render goes upload → prompt →
 // history → view. The video queue (MainWindow.VideoQueue.cs) drives it, one GPU job at a time.
@@ -234,7 +235,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 throw new ComfyException($"Couldn't fetch the video from ComfyUI ({(int)view.StatusCode}).");
             return await SaveAsync(workflow, firstFrame, outFolder, (target, c) => view.Content.CopyToAsync(target, c), ct).ConfigureAwait(false);
         }
-        catch (HttpRequestException x) { throw new ComfyException("ComfyUI stopped answering: " + x.Message); }
+        catch (HttpRequestException x) { throw new ComfyGoneException(x.Message); }
         finally
         {
             watching.Cancel();
@@ -626,6 +627,7 @@ internal sealed class FakeComfy : IDisposable
     public int Port { get; }
     public List<string> Calls { get; } = [];
     public bool FailPrompt { get; set; }
+    public int Crashes { get; set; } // this many next prompts get no answer: the server died
     public string? ExecutionError { get; set; }
     public JsonObject? LastPrompt { get; private set; }
     public List<JsonObject> Prompts { get; } = []; // every prompt posted, in order
@@ -686,6 +688,12 @@ internal sealed class FakeComfy : IDisposable
         if (path == "/upload/image")
             lock (Uploads)
                 Uploads.Add(body);
+        if (path == "/prompt" && Crashes > 0)
+        {
+            Crashes--;
+            c.Response.Abort();
+            return;
+        }
         if (path == "/prompt" && !FailPrompt)
         {
             LastPrompt = JsonNode.Parse(body)?["prompt"] as JsonObject;

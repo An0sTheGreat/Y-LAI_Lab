@@ -420,6 +420,21 @@ public partial class MainWindow
                 || joins.Count != 1 || joins[0].Shots.Count != 2 || !File.Exists(inParts) || (int?)side["seconds"] != 14 || (long?)side["seed"] != 21
                 || Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length != 0)
                 return Fail($"a storyboard in parts: {posted.Count} prompts, {fake.Uploads.Count - uploadsBefore} uploads, {joins.Count} joins, " + side.ToJsonString());
+            // ComfyUI dies while it loads the second part: it is started again and that part rendered once more; twice in a row is a failure
+            before = fake.Prompts.Count;
+            var again = new VideoJob("crash", "", painted, 14, 24, 22, "16:9", 0.5, VideoGen.MiniMaxH3, Parts: [Part("part one", 8), Part("part two", 6)]);
+            fake.Crashes = 1;
+            var survived = await EnqueueVideo(again, false);
+            await Idle();
+            fake.Crashes = 2;
+            string? died = null;
+            try { await EnqueueVideo(again, false); }
+            catch (ComfyException x) { died = x.Message; }
+            await Idle();
+            if (!File.Exists(survived) || fake.Prompts.Count != before + 2 || fake.Crashes != 0 || died?.StartsWith("ComfyUI stopped answering") != true)
+                return Fail($"a crash of ComfyUI: {survived}, {fake.Prompts.Count - before} prompts, then \"{died}\"");
+            foreach (var left in Directory.GetDirectories(VideoGen.VideosFolder, "shots-*"))
+                Directory.Delete(left, recursive: true);
             _settings.VideoGen.Model = "";
 
             // shots cancel: Cancel while shot 2 renders: the job is cancelled, shot 1 stays, the GPU comes back

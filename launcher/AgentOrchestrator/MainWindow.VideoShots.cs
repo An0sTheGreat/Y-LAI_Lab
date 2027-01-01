@@ -219,7 +219,7 @@ public partial class MainWindow
         return shots.Count >= least ? shots : null;
     }
 
-    private async Task<string> RenderShotsAsync(ComfyRunner runner, ComfyServer srv, JsonObject template, QueuedVideo next, CancellationToken ct)
+    private async Task<string> RenderShotsAsync(ComfyRunner runner, JsonObject template, QueuedVideo next, CancellationToken ct)
     {
         var job = next.Job;
         var shots = job.Shots!;
@@ -247,11 +247,11 @@ public partial class MainWindow
             // H3 with its reference build: each later shot overlaps the last, but a cut is drawn fresh with the last frame as <Picture 2>
             var prev = reference is not null && k > 0 && !shot.Cut ? files[k - 1] : null;
             var shotStart = Stopwatch.GetTimestamp();
-            var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last,
+            var made = await RenderAsync(runner, now => runner.RenderAsync(now, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last,
                     uploadedReference: reference is null ? null : Path.GetFileName(reference), uploadedOverlap: prev is null ? null : Path.GetFileName(prev),
                     overlapFrom: k > 0 ? VideoGen.H3ShotFrames(shots[k - 1].Seconds, k > 1 && !shots[k - 1].Cut) : 0, openOnImage: onStill, stillAt: at),
                 frame, work, new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · {p.Step}")), ct,
-                log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still, reference: reference, overlapVideo: prev);
+                log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still, reference: reference, overlapVideo: prev), ct);
             Log($"Video time: shot {k + 1} of {shots.Count} rendered in {VideoTook(shotStart)} (the steps and loads in {ComfyRunner.LogPath})");
             var named = Path.Combine(work, $"shot{k + 1}.mp4"); // every shot has the same seed: SaveAsync's names would collide
             File.Move(made, named);
@@ -291,7 +291,7 @@ public partial class MainWindow
 
     // A storyboard too long, or picked too fine, for one render (VideoJob.Parts): each part rendered with its own pictures, all at one size and
     // seed, and joined at the cuts they meet at. Each part's sound is levelled first: H3's loudness differs from render to render.
-    private async Task<string> RenderPartsAsync(ComfyRunner runner, ComfyServer srv, JsonObject template, QueuedVideo next, CancellationToken ct)
+    private async Task<string> RenderPartsAsync(ComfyRunner runner, JsonObject template, QueuedVideo next, CancellationToken ct)
     {
         var job = next.Job with { Seed = next.Job.Seed >= 0 ? next.Job.Seed : Random.Shared.NextInt64(1L << 48) };
         var (parts, s) = (job.Parts!, _settings.VideoGen);
@@ -304,9 +304,9 @@ public partial class MainWindow
         {
             var one = job with { Parts = null, Scene = part with { Width = w, Height = h }, Seconds = part.Seconds, Sent = VideoGen.ScenePrompt(part), Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode };
             var start = Stopwatch.GetTimestamp();
-            var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, null, "video/yl-shot"), part.Pictures[0].Path, work,
+            var made = await RenderAsync(runner, now => runner.RenderAsync(now, VideoGen.FillWorkflow(template, one, null, "video/yl-shot"), part.Pictures[0].Path, work,
                 new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / parts.Count * 100, $"Part {n + 1} of {parts.Count} · {p.Step} · {w}×{h}")), ct,
-                log: line => Dispatcher.BeginInvoke(() => Log(line)), pictures: part.Pictures.Select(p => p.Path).ToList());
+                log: line => Dispatcher.BeginInvoke(() => Log(line)), pictures: part.Pictures.Select(p => p.Path).ToList()), ct);
             Log($"Video time: part {n + 1} of {parts.Count} rendered in {VideoTook(start)}");
             var named = Path.Combine(work, $"part{n + 1}.mp4");
             File.Move(made, named);
