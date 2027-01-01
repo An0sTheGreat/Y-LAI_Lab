@@ -3106,93 +3106,118 @@ class ChatTests(unittest.TestCase):
         self.assertIn("generate_video", handlers)
         self.assertIn("LTX 2.5", note)
 
-    def test_storyboard_writes_a_look_shots_and_a_still_prompt_per_shot(self):
-        plan = json.loads(self.H3_PLAN)
+    @contextlib.contextmanager
+    def _board_writer(self, *replies, blind=False):
+        """A storyboard writer that gives these replies in turn (the last again and again); yields what it was asked."""
         asked = []
         class Client:
             def ensure_model(self, role, interactive): return "m"
             def complete(self, model, messages, sampling):
-                system, user = messages[0]["content"], messages[-1]["content"]
-                asked.append((system, user))
-                if system.startswith("Write one image-generation prompt"):
-                    return {"content": "anime warrior, red cloak <lora:style:1.0>"}
-                if system.startswith("Write the video prompt"):
-                    return {"content": "Shot 1, wide: he stands."}
-                if system.startswith("You rewrite an image prompt"):
-                    return {"content": json.dumps({"camera": "side view", "prompt": "side view of the warrior", "action": "The camera cuts to a close-up. He kneels."})}
-                return {"content": json.dumps(plan)}
-        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "shot_problem", lambda *a: ""):
-            made = orchestrator.storyboard_write({}, "planner", {"idea": "a duel", "seconds": 10})
-            stills = [u for s, u in asked if s.startswith("You rewrite")]
-            own = orchestrator.storyboard_write({}, "planner", {"idea": "a duel", "seconds": 10, "has_picture": True, "look": "mine"})
-            changed = orchestrator.storyboard_revise({}, "planner", {"revise": {"index": 1, "look": made["look"], "plan": made["plan"],
-                                                                                "action": made["shots"][1]["action"], "change": "he kneels"}})
-        self.assertEqual([s["picture"] for s in made["shots"]], ["side view of the warrior <lora:style:1.0>"] * 2)
-        self.assertEqual([s["cut"] for s in made["shots"]], [False, True])
-        # the still is the shot's first frame, and nothing in the prompt asks for a cut inside the clip
-        self.assertIn("<Picture 2> is the first frame of [Shot 1].", made["shots"][1]["prompt"])
-        self.assertNotIn("camera cuts", (made["shots"][1]["prompt"] + changed["prompt"]).lower())
-        self.assertIn("The shot opens on a close-up.", changed["prompt"])
-        self.assertNotIn("<lora", stills[0])  # the tag goes to the image model only, never through the writer
-        self.assertEqual((own["look"], [s["picture"] for s in own["shots"]]), ("mine", ["", "side view of the warrior"]))
-        self.assertIn("He kneels.", changed["prompt"])
+                asked.append(messages)
+                if blind and isinstance(messages[-1]["content"], list):
+                    raise orchestrator.WorkflowError("image input is not supported")
+                reply = replies[min(len(asked), len(replies)) - 1]
+                return {"content": reply if isinstance(reply, str) else json.dumps(reply)}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            yield asked
 
-    def test_storyboard_lands_a_later_still_partway_in_only_when_the_launcher_asks(self):
-        plan = json.loads(self.H3_PLAN)
-        asked = []
-        class Client:
-            def ensure_model(self, role, interactive): return "m"
-            def complete(self, model, messages, sampling):
-                system = messages[0]["content"]
-                asked.append(system)
-                if system.startswith("Write the video prompt"):
-                    return {"content": "Shot 1, wide: he stands."}
-                if system.startswith("You rewrite an image prompt"):
-                    return {"content": json.dumps({"prompt": "the strike", "at": 99, "before": "The Warrior stands far back."})}
-                return {"content": json.dumps(plan)}
-        request = {"idea": "a duel", "seconds": 10, "look": "mine"}
-        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "shot_problem", lambda *a: ""):
-            old = orchestrator.storyboard_write({}, "planner", dict(request))
-            self.assertFalse([s for s in asked if "\"at\"" in s])
-            timed = orchestrator.storyboard_write({}, "planner", {**request, "timed_stills": True})
-        # an app that can't place stills gets the opening moment; a new one gets the time, clamped to leave a follow-through
-        self.assertEqual([(s["still_at"], s["before"]) for s in old["shots"]], [(0.0, ""), (0.0, "")])
-        self.assertEqual([(s["still_at"], s["before"]) for s in timed["shots"]], [(0.0, ""), (3.0, "<Subject 1> stands far back.")])
-        # the lines VideoGen.PlaceStill rewords
-        for line in ("<Picture 2> is the first frame of [Shot 1].",
-                     "<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.", orchestrator.H3_CUT_BOARD):
-            self.assertIn(line, timed["shots"][1]["prompt"])
+    BOARD = {"idea": 'She climbs, lights the lamp and says "Welcome home."', "seconds": 20, "has_picture": True, "picture": "data:image/png;base64,AAAA"}
 
-    def test_storyboard_gives_a_second_camera_move_its_own_shot(self):
-        twice = ("Shot 1, side view: the blast throws them apart, the camera whipping to the sorcerer crashing through a wall then snapping "
-                 "to lock onto the warrior.")
-        self.assertIn("shot 1", orchestrator.camera_moves_twice([twice]))
-        for one in ("The camera swings quickly around into a side view of the blade.", "The camera slowly pulls back to a wide shot.",
-                    "He snaps his wrist to the left, then snaps it back to the right.", "The camera whip pans to the warrior."):
-            self.assertEqual(orchestrator.camera_moves_twice([one]), "")
-        idea = "They clash, the camera whipping to the sorcerer crashing through a wall then snapping to lock onto the warrior as he skids through rubble."
-        self.assertIn("skids through rubble", orchestrator.dropped_camera(idea, ["The sorcerer goes crashing through a wall."]))
-        scripts = [twice + "\nShot 2, close-up: he smiles.", "\n".join(f"Shot {n}, wide: beat {n}." for n in range(1, 7)),
-                   "Shot 1, side view: they clash.\n\n**Shot 2**, wide: the camera whips to the sorcerer crashing through a wall.\n"
-                   "Shot 3, low shot: the camera cuts to the warrior as he skids through rubble."]
-        self.assertEqual(orchestrator.dropped_camera(idea, scripts[2].split("Shot ")), "")
-        asked, planned = [], []
-        class Client:
-            def ensure_model(self, role, interactive): return "m"
-            def complete(self, model, messages, sampling):
-                if messages[0]["content"].startswith("Write the video prompt"):
-                    asked.append((messages[0]["content"], messages[-1]["content"]))
-                    return {"content": scripts[len(asked) - 1]}
-                return {"content": json.dumps({"camera": "side", "prompt": "a still"})}
-        def split(config, role, prompt, seconds, fps, shot_min, **options):
-            planned.append((seconds, options["check_moves"]))
-            return [{"seconds": 5, "prompt": "p"} for _ in range(3)]
-        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "split_video_prompt", split):
-            orchestrator.storyboard_write({}, "planner", {"idea": idea, "seconds": 10, "look": "mine"})
-        self.assertIn("at most 3", asked[0][0])  # two shots in 10 s, one more for the camera's second place
-        self.assertIn("sends the camera to two places", asked[1][1])
-        self.assertIn("that is 6 shots; write at most 3", asked[2][1])
-        self.assertEqual((len(asked), planned), (3, [(15, True)]))  # one shot more than 10 s holds, so 5 s more
+    def test_storyboard_plans_once_from_the_picture(self):
+        with self._board_writer(self.KEEPER) as asked:
+            made = orchestrator.storyboard_write({}, "planner", {**self.BOARD, "look": "gouache <lora:style:1>, a keeper"})
+        self.assertEqual(len(asked), 1)
+        shown, text = asked[0][-1]["content"]
+        self.assertEqual(shown, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}})
+        self.assertIn("gouache, a keeper", text["text"])  # the original prompt, its tags kept from the writer
+        self.assertIn("You are shown the picture", asked[0][0]["content"])
+        self.assertIn("add up to exactly 20.", asked[0][0]["content"])
+        self.assertEqual(made["look"], "Soft gouache anime <lora:style:1>")
+        self.assertEqual([s["cut"] for s in made["shots"]], [False, True, True, True])
+        self.assertEqual([s["refer"] for s in made["shots"]], [True, True, False, True])
+        self.assertEqual([s["seconds"] for s in made["shots"]], [6, 4, 4, 6])
+        self.assertEqual(made["shots"][0]["picture"], "")  # the user's own
+        self.assertTrue(made["shots"][1]["picture"].startswith("Soft gouache anime. Wide shot."))
+        self.assertTrue(made["shots"][1]["picture"].endswith("<lora:style:1>"))
+        self.assertEqual((made["ending"]["refer"], made["saw_picture"]), (False, True))
+        self.assertIn("the whole lighthouse", made["ending"]["picture"])
+        self.assertEqual(made["scene"], orchestrator.h3_scene(made["plan"]))
+        self.assertIn('Shot 4 (6 s), Close-up of the keeper: She smiles. The keeper, in a low voice, says: "Welcome home."', made["video_prompt"])
+
+    def test_storyboard_paints_the_first_shot_too_without_a_picture(self):
+        with self._board_writer(self.KEEPER) as asked:
+            made = orchestrator.storyboard_write({}, "planner", {"idea": "a keeper", "seconds": 20})
+        self.assertIsInstance(asked[0][-1]["content"], str)
+        self.assertIn("There is no picture yet", asked[0][0]["content"])
+        self.assertIn("holds a lit lantern", made["shots"][0]["picture"])
+        self.assertFalse(made["saw_picture"])
+        self.assertNotIn("box", made["plan"]["cast"][0])  # nothing was there to measure
+
+    def test_storyboard_keeps_a_whip_inside_its_shot(self):
+        whip = "They clash, the camera whipping to the sorcerer, then snapping to the warrior."
+        plan = {**self.KEEPER, "shots": [{**self.KEEPER["shots"][0], "seconds": 8, "action": whip}, *({**s, "seconds": 6} for s in self.KEEPER["shots"][1:3])]}
+        with self._board_writer(plan) as asked:
+            made = orchestrator.storyboard_write({}, "planner", {**self.BOARD, "idea": whip + " Cut to the lamp. Cut to the sea."})
+        self.assertEqual((len(asked), len(made["shots"]), made["shots"][0]["action"]), (1, 3, whip))
+
+    def test_storyboard_asks_again_then_fits(self):
+        short = {**self.KEEPER, "shots": [*self.KEEPER["shots"][:3], {**self.KEEPER["shots"][3], "seconds": 4}]}
+        with self._board_writer(short) as asked, contextlib.redirect_stdout(io.StringIO()):
+            made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        self.assertEqual(len(asked), 1 + orchestrator.PLAN_TRIES)
+        self.assertIn("add up to 18 s, not 20", asked[1][-1]["content"][1]["text"])
+        self.assertEqual(sum(s["seconds"] for s in made["shots"]), 20)
+        with self._board_writer("sorry, no") as asked, contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(orchestrator.WorkflowError, "no usable plan"):
+            orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+
+    def test_storyboard_one_shot_is_a_plan(self):
+        one = {**self.KEEPER, "shots": [{**self.KEEPER["shots"][3], "seconds": 20}]}
+        with self._board_writer(one) as asked:
+            made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        self.assertEqual((len(asked), len(made["shots"]), made["ending"]["camera"]), (1, 1, "wide shot"))
+        with self._board_writer({**one, "shots": [{**one["shots"][0], "seconds": 30}]}), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(orchestrator.WorkflowError, "20 s"):
+            orchestrator.storyboard_write({}, "planner", {**self.BOARD, "seconds": 30})
+
+    def test_storyboard_writer_without_eyes(self):
+        with self._board_writer(self.KEEPER, blind=True) as asked, contextlib.redirect_stdout(io.StringIO()):
+            made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        self.assertEqual([type(m[-1]["content"]) for m in asked], [list, str])
+        self.assertIn("which you can't see", asked[1][0]["content"])
+        self.assertFalse(made["saw_picture"])
+        self.assertNotIn("box", made["plan"]["cast"][0])
+        with self._board_writer(self.KEEPER) as asked, patch.object(orchestrator, "vision_problem", lambda c, r: "no projector"):
+            made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        self.assertEqual([type(m[-1]["content"]) for m in asked], [str])
+
+    def test_storyboard_over_20_seconds_keeps_shot_prompts(self):
+        long = {**self.KEEPER, "shots": [{**s, "seconds": n} for s, n in zip(self.KEEPER["shots"], (8, 7, 7, 8))]}
+        with self._board_writer(long):
+            made = orchestrator.storyboard_write({}, "planner", {**self.BOARD, "seconds": 30})
+        self.assertEqual((made["scene"], "ending" in made), ("", False))
+        for shot, framing in zip(made["shots"][1:], ("opens on wide shot from the side.", "opens on very wide shot over the water.", "opens on close-up of <Subject 1>.")):
+            self.assertIn("<Picture 2> is the first frame of [Shot 1].", shot["prompt"])  # the lines VideoGen.PlaceStill rewords
+            self.assertIn("<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.", shot["prompt"])
+            self.assertIn(orchestrator.H3_CUT_BOARD, shot["prompt"])
+            self.assertIn(framing, shot["prompt"])
+
+    def test_storyboard_revise_rebuilds_the_scene(self):
+        plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
+        revise = lambda k, change: {"revise": {"index": k, "look": "Gouache. <lora:style:1>", "plan": json.loads(json.dumps(plan)), "change": change}}
+        with self._board_writer({"camera": "side view", "opening": "Side view. The keeper kneels", "action": "The keeper kneels and lights the lamp."}) as asked:
+            made = orchestrator.storyboard_revise({}, "planner", revise(1, "she kneels"))
+        self.assertIn("she kneels", asked[0][-1]["content"])
+        self.assertEqual((made["camera"], made["action"], made["refer"]), ("side view", "The keeper kneels and lights the lamp.", True))
+        self.assertTrue(made["picture"].startswith("Gouache. Side view. The keeper kneels."))
+        self.assertIn("<Subject 1> kneels and lights the lamp.", made["scene"])
+        self.assertIn("kneels", made["prompt"])
+        self.assertEqual(made["plan"]["shots"][1]["place"], "A dark glass lamp room")  # left out of the reply: as it was
+        with self._board_writer({"camera": "from above", "picture": "The lighthouse from above"}):
+            made = orchestrator.storyboard_revise({}, "planner", revise(4, "from above"))
+        self.assertEqual((made["camera"], made["plan"]["ending"]["picture"]), ("from above", "The lighthouse from above"))
+        self.assertIn("The lighthouse from above", made["picture"])
+        with self.assertRaisesRegex(orchestrator.WorkflowError, "Write the shots again"):  # a board from before one-pass storyboards
+            orchestrator.storyboard_revise({}, "planner", {"revise": {"index": 1, "plan": {"shots": [{"seconds": 5, "action": "a"}]}, "change": "x"}})
 
     def test_a_claude_writer_runs_claude_code_with_its_model_and_effort(self):
         ran = []
@@ -3213,6 +3238,20 @@ class ChatTests(unittest.TestCase):
         self.assertIn("--safe-mode", command)  # none of the user's own instructions, hooks or servers
         self.assertNotIn("--bare", command)  # it would ignore the sign-in
         self.assertNotIn("--effort", ran[1][0])
+        # with a picture: one stream-json message in, the result line out
+        def seen(command, **options):
+            ran.append((command, options))
+            lines = [{"type": "system"}, {"type": "assistant", "message": {}}, {"type": "result", "is_error": False, "result": "a keeper"}]
+            return orchestrator.subprocess.CompletedProcess(command, 0, stderr="", stdout="\n".join(map(json.dumps, lines)))
+        picture = [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD"}}, {"type": "text", "text": "who is it"}]
+        with patch.object(orchestrator, "claude_exe", lambda: "claude.exe"), patch.object(orchestrator.subprocess, "run", seen):
+            said = orchestrator.ClaudeWriter("haiku").complete("haiku", [messages[0], {"role": "user", "content": picture}], {})
+        self.assertEqual(said["content"], "a keeper")
+        command, options = ran[-1]
+        self.assertEqual((after("--input-format"), after("--output-format")), ("stream-json", "stream-json"))
+        self.assertIn("--verbose", command)
+        self.assertEqual(json.loads(options["input"])["message"]["content"],
+                         [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}}, {"type": "text", "text": "who is it"}])
 
     # a writer's reply for the Storyboard (orchestrator.STORYBOARD_PLAN's format)
     KEEPER = {

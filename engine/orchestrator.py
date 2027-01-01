@@ -2074,6 +2074,14 @@ def claude_exe() -> str:
     return shutil.which("claude.exe") or (str(installed) if installed.is_file() else "")
 
 
+def claude_part(part: dict[str, Any]) -> dict[str, Any]:
+    """One part of an OpenAI-style message in Claude's format: a picture's data URL as a base64 image block."""
+    if part.get("type") != "image_url":
+        return part
+    head, data = part["image_url"]["url"].split(",", 1)
+    return {"type": "image", "source": {"type": "base64", "media_type": head.removeprefix("data:").split(";")[0], "data": data}}
+
+
 class ClaudeWriter:
     """Claude as a writer, through Claude Code on this PC, signed in with the user's own account: one `claude -p` run per reply,
     with no tools, no customizations and no saved session. It stands in for an ApiClient where a role only writes text (the
@@ -2090,16 +2098,21 @@ class ClaudeWriter:
         if not exe:
             raise WorkflowError("Claude Code isn't installed on this PC")
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
-        said = "\n\n".join(m["content"] for m in messages if m["role"] != "system")
+        said, shapes = [m["content"] for m in messages if m["role"] != "system"], ["--output-format", "json"]
+        pictures = any(isinstance(c, list) for c in said)
+        if pictures:  # a message with a picture goes in, and its answer comes out, as JSON lines
+            parts = [p for c in said for p in (c if isinstance(c, list) else [{"type": "text", "text": c}])]
+            said = [json.dumps({"type": "user", "message": {"role": "user", "content": [claude_part(p) for p in parts]}}) + "\n"]
+            shapes = ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
         command = [exe, "-p", "--model", model, *(["--effort", self.effort] if self.effort else []), "--system-prompt", system,
-                   "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json"]
+                   "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", *shapes]
         try:
-            run = subprocess.run(command, input=said, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+            run = subprocess.run(command, input="\n\n".join(said), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
                                  cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise WorkflowError(f"Claude didn't answer: {failed}") from failed
         try:
-            reply = json.loads(run.stdout)
+            reply = json.loads(next((line for line in reversed(run.stdout.splitlines()) if '"type":"result"' in line.replace(" ", "")), "{}") if pictures else run.stdout)
         except ValueError:
             reply = {}
         if run.returncode or reply.get("is_error") or not reply.get("result"):
@@ -5155,7 +5168,7 @@ class ShotPlanError(WorkflowError):
 
 
 def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN,
-                       h3: str = "", split: bool = True, kept: list[str] | None = None, check_moves: bool = False) -> list[dict[str, Any]]:
+                       h3: str = "", split: bool = True) -> list[dict[str, Any]]:
     """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
     seconds, and when the model fails (the reason is printed). h3 (h3_shots' mode): the shots in MiniMax H3's own format, and with
     split off (or a plan of one shot) the prompt rewritten into it as one shot."""
@@ -5181,8 +5194,7 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         shots = parse_shots(text, prompt, seconds, shot_min, single)
         if h3 and not single and len(shots) == 1 and len(plan_json(text).get("shots") or []) == 1:
             single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same
-        check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text), plan_sounds(text))
-                         or (camera_moves_twice(plan_actions(text)) if check_moves else "") if len(shots) > 1
+        check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text), plan_sounds(text)) if len(shots) > 1
                          else f"the plan wasn't a usable JSON array of 2 to {min(SHOTS_MAX, seconds // shot_min)} shots of {shot_min} to {SHOT_MAX} s adding up to "
                               f"{seconds} s" if seconds >= 10 and not single else "")
         tries = 0
@@ -5206,8 +5218,6 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         return one
     finally:
         EVENTS = events
-    if kept is not None:
-        kept.append(text)  # the plan itself (storyboard_write)
     if h3 and shots is not one:
         return h3_shots(text, shots, "first frame" if single and h3 == "reference" else h3)
     if len(shots) == 1:
@@ -5215,177 +5225,133 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
     return shots
 
 
-STORYBOARD_LOOK = ("Write one image-generation prompt for the picture a video starts from, from the user's idea: the art style, every "
-                   "character's looks (age, face, hair, build, clothes, weapons), the setting and the light. A still picture: no motion, "
-                   "sounds or story. Reply with the prompt only.")
-STORYBOARD_SCRIPT = ("Write the video prompt for the user's idea as {count} shots of about {each} seconds. Each shot is one line, \"Shot N, "
-                     "<camera setup>: <what happens>\". Every shot after the first cuts to a clearly different camera setup (side view, low "
-                     "close shot, close-up, wide shot, from above) that suits its action. A camera can follow, pull back or swing around "
-                     "in one shot, but it can't go to one place and then to another. Where the idea does that (the camera whips to one "
-                     "person, then snaps to another), keep the first move in its shot and make the second its own shot that cuts to it: "
-                     "\"... the camera whips to her.\" and next \"Shot N, <setup>: the camera cuts to him ...\". That is the only reason to "
-                     "write more shots than asked (at most {most}); never split a beat for any other. Never leave out a camera direction, "
-                     "a beat or a spoken line of the idea: keep their words, in their order (a move made into a cut is the one change); "
-                     "call the characters what the look calls them. Reply with the shots only.")
-# a camera sent to one place and then to another ("whipping to him ... then snapping to the warrior"): H3 makes one of the moves and puts
-# whoever it has a picture of at the end of it (seen at 5 s and at 8 s), so the second place is its own shot
-CAMERA_MOVE = re.compile(r"\b(?:whip|snap|pan|swish|swivel)(?:s|es|ing|ping|ped|ned|ed)?\b[^.;]{0,40}?\b(?:to|onto|toward|towards)\b"
-                         r"|\bthen back (?:to|onto)\b", re.I)
-
-
-def camera_sentences(text: str) -> list[str]:
-    return [s for s in re.split(r"(?<=[.!?;])\s+", text) if re.search(r"\bcamera\b|\bwhip[- ]pan", s, re.I)]
-
-
-def dropped_camera(idea: str, shots: list[str]) -> str:
-    """The first place the idea sends its camera that no one shot shows ("" when all are)."""
-    stems = lambda text: {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())}
-    held = [stems(shot) for shot in shots]
-    for sentence in camera_sentences(idea):
-        for move in CAMERA_MOVE.finditer(sentence):
-            target = re.split(r"[,.;!?]|\bthen\b", sentence[move.end():])[0]
-            want = stems(target)
-            if want and not any(len(want & have) >= BEAT_KEPT * len(want) for have in held):
-                return (f"the shots leave out where the camera goes, \"{(move.group(0) + target).strip()}\"; show it, as its own shot if "
-                        "it is a second place")
-    return ""
-
-
-def camera_moves_twice(actions: list[str]) -> str:
-    """Why a shot asks too much of the camera ("" when none does): two moves to somewhere else. Only sentences about the camera count."""
-    for k, action in enumerate(actions, 1):
-        if sum(len(CAMERA_MOVE.findall(s)) for s in camera_sentences(action)) > 1:
-            return (f"shot {k} sends the camera to two places; give the second its own shot, starting with \"The camera cuts to\", and "
-                    "keep the other words")
-    return ""
-STORYBOARD_STILL_RULES = ("Order it like this: the opening trigger and style words as they are, then the framing and that moment "
-                    "(where each person is, what each is doing at that instant, and exactly what touches what), then their looks, the "
-                    "setting and the rest of the style. Keep the art style, lighting, "
-                    "setting and the looks of every person in frame word for word, except a weapon they are not using in this shot: leave "
-                    "that out. Leave out whoever and whatever is outside the frame: a close-up of a face, hand or foot has nothing else in "
-                    "it. Describe only what is there, never what is not. One frozen picture, no motion, sounds or camera moves. Reply with "
-                    "JSON only: ")
-STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video: the instant the shot opens, "
-                    "before anything in the SHOT has happened. The video starts on this picture and plays the SHOT from it, so whoever is "
-                    "about to move is poised to, not already moving through it, and nothing has yet struck, collided, burst, broken or "
-                    "fallen. " + STORYBOARD_STILL_RULES + "{\"camera\": \"the framing in 2 to 5 words\", \"prompt\": \"the whole image prompt\"}")
-# a launcher that can pin a still partway into its shot (request "timed_stills"): the still is the shot's best moment, not its first
-STORYBOARD_MOMENT = ("You rewrite an image prompt so it paints one moment of one shot of a video. The video reaches this picture at the "
-                     "time you give and carries on from it, so pick the moment that shows the shot best. A strike, clash, burst or "
-                     "landing: the instant of contact, 1 to 2 seconds in, leaving time to run up to it and follow through. A launch, a "
-                     "reaction, a spoken line or a quiet beat: the instant the shot opens (0), with whoever is about to move poised to. "
-                     + STORYBOARD_STILL_RULES + "{\"camera\": \"the framing in 2 to 5 words\", \"at\": seconds into the shot when the "
-                     "picture happens, 0 to LATEST, \"before\": \"when at is over 0, one sentence saying where everyone is and what they "
-                     "do as the shot opens; else empty\", \"prompt\": \"the whole image prompt\"}")
-STORYBOARD_CHANGE = (" The user asks for a change to this shot: apply it, and also give \"action\": the shot's action rewritten to match, "
-                     "otherwise in the same words.")
+# The storyboard writer's one request: the whole scene, every picture in it and the sound (scene_plan reads the answer). Each rule is there
+# because a picture or a render went wrong without it. SECONDS and START are filled in by storyboard_write.
+STORYBOARD_PLAN = """You plan a SECONDS-second video that one video model renders in a single pass. START Reply with JSON only:
+{"style": "one or two sentences: the picture's art style, line work, palette and grain",
+ "cast": [{"name": "short name used everywhere, like 'the keeper'", "look": "age, face, hair, build and clothes exactly as in the picture; nothing they hold", "voice": "their voice in a few words", "box": [left, top, right, bottom] as fractions of the picture, tight around the whole person}],
+ "shots": [{"seconds": whole number, "who": ["names in this shot"], "camera": "the framing in 2 to 5 words", "summary": "what happens, in one sentence", "place": "the place as this shot sees it: what closes the background, the weather, where the light comes from and its colour", "framing": "the camera setup the shot opens on and where everyone is in the frame", "action": "what happens, in order, with the camera's moves", "opening": "the frozen first instant as a still picture: the framing, each person's pose, what each hand holds or touches, where they look", "shown": {"name": "the words of their look that this framing shows, always with the collar and its colour; a close-up of a face shows no trousers or boots"}}],
+ "ending": {"who": ["names"], "camera": "as above", "place": "as above, at the last instant", "picture": "the frozen last instant as a still picture", "shown": {"name": "as above"}},
+ "sound": "ambience and effects through the whole video", "music": "one continuous score and how it develops"}
+Rules:
+- A new shot only where the idea cuts. A follow, whip, swing or pull-back stays inside its shot. Keep every beat, camera direction and spoken line of the idea, in order, and add none.
+- Shots are 2 to 10 seconds, give each the time its beats need, and add up to exactly SECONDS. An idea with no cut is one shot of the whole length.
+- The first shot starts exactly as the picture stands. Never ask for something the picture already shows, and say first how people get from that pose into the action.
+- Name each camera move with its amplitude (small, large) and speed (slow, medium, fast). Actions run on from each other: nobody holds a pose and waits.
+- Write a spoken line as: NAME, in VOICE, says: <d>[English] the words</d>, with the language it is in.
+- With an original prompt, take "style" and every "look" from it, in its own words.
+- Everywhere but in "look", call people only by their cast names and never describe their looks. "opening" and "ending" are still pictures: no movement, sound or speech in them. They say only what is there, never what is missing or not yet: for a lamp still out, "a black, dark lamp room". Name the shot size first and keep to it: a close-up is the face filling the picture, with nothing below the shoulders and nothing in the hands.
+- Keep the place and its light the same between shots unless the idea goes somewhere else; then carry over the weather, the time of day and the palette."""
+STORYBOARD_SEEN = "You are shown the picture the video starts on, and the user's idea."
+STORYBOARD_UNSEEN = ("The video starts on the user's picture, which you can't see: go by the original prompt and the idea, and leave out \"box\".")
+STORYBOARD_NO_PICTURE = ("There is no picture yet: the first shot's \"opening\" is painted and the video starts on it. Leave out \"box\".")
+STORYBOARD_CHANGE = ("You change one part of a planned video as the user asks. You get the people in it, the part as JSON and the change. Reply with "
+                     "that JSON only, the same keys, changed as asked and otherwise in the same words. \"opening\" and \"picture\" are frozen still "
+                     "pictures: the shot size first, then each person's pose, what each hand holds and where they look, with no movement, sound or "
+                     "speech, and only what is there, never what is missing. \"action\" is what happens from there, with the camera's moves, and "
+                     "\"camera\" the framing in 2 to 5 words. \"shown\" holds the words of each person's look that the new framing shows. Call people "
+                     "only by their names.")
 LORA_TAG = re.compile(r"\s*<lora:[^<>]*>", re.I)
 
 
-def storyboard_model(config: dict[str, Any], role: str) -> Callable[[str, str], str]:
-    """ask(system, user) -> the role's model's answer."""
+def storyboard_model(config: dict[str, Any], role: str) -> Callable[[str, Any], str]:
+    """ask(system, user) -> the role's model's answer; user is a text, or the parts of a message with a picture."""
     client, sampling = role_settings(config, role)
     model = client.ensure_model(role, False)
-    sampling = {**sampling, "max_tokens": 4000, "temperature": 0.4, "enable_thinking": False}
+    sampling = {**sampling, "max_tokens": 8000, "temperature": 0.4, "enable_thinking": False}
     return lambda system, user: answer_text(client.complete(
         model, [{"role": "system", "content": system}, {"role": "user", "content": user}], sampling)).strip()
 
 
-def storyboard_still(ask: Callable[[str, str], str], look: str, action: str, change: str = "", seconds: int = 0) -> dict[str, Any]:
-    """look rewritten for one shot: {"camera", "picture", "action", "still_at", "before"}. The look's <lora:> tags are kept as
-    they are. seconds: the shot's length, when its still may land partway in (still_at, seconds; before: how the shot opens)."""
-    user = f"IMAGE PROMPT:\n{LORA_TAG.sub('', look)}\n\nSHOT:\n{action}" + f"\n\nCHANGE: {change}" * bool(change)
-    latest = max(0, seconds - 2)  # room to follow through
-    system = STORYBOARD_MOMENT.replace("LATEST", str(latest)) if latest else STORYBOARD_STILL
-    text = ask(system + STORYBOARD_CHANGE * bool(change), user)
-    reply = plan_json(text)
-    picture = str(reply.get("prompt") or "").strip() or ("" if reply else text)
-    if not picture:
-        raise WorkflowError("the writer gave no image prompt")
-    try:
-        at = min(max(round(float(reply.get("at") or 0) * 2) / 2, 0.0), float(latest))
-    except (TypeError, ValueError, OverflowError):
-        at = 0.0
-    return {"camera": str(reply.get("camera") or "").strip(), "action": str(reply.get("action") or "").strip() or action,
-            "picture": LORA_TAG.sub("", picture) + "".join(LORA_TAG.findall(look)),
-            "still_at": at, "before": str(reply.get("before") or "").strip() if at else ""}
+def storyboard_shots(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The plan's shots each with its own H3 prompt, for a storyboard rendered shot by shot (over one render's length, or without the
+    reference build): every shot after the first is a cut that opens on its own still."""
+    items = [{**s, "cut": k > 0, "action": " ".join(p.rstrip(".") + "." for p in (s["framing"] and f"The shot opens on {s['framing'][:1].lower()}{s['framing'][1:]}", s["place"]) if p)
+              + " " + s["action"]} for k, s in enumerate(plan["shots"])]
+    return h3_shots(json.dumps({**plan, "shots": items}), [{"seconds": s["seconds"]} for s in items], "reference", board=True)
+
+
+def storyboard_scene(plan: dict[str, Any]) -> str:
+    """The one-pass prompt (h3_scene), "" for a storyboard longer than one render."""
+    return h3_scene(plan, ending=bool(plan["ending"]["picture"])) if sum(s["seconds"] for s in plan["shots"]) <= VIDEO_MAX_SECONDS else ""
 
 
 def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
-    """The Storyboard tab's plan. From the user's idea: the look (request "look", else written), a video prompt with a camera cut per
-    shot, its H3 shots (split_video_prompt) and each shot's still prompt, the look revised for that shot. With "has_picture" the first
-    shot starts on the user's picture and gets no still."""
-    idea, seconds, fps = str(request.get("idea") or "").strip(), int(request.get("seconds") or 20), int(request.get("fps") or 24)
+    """The Storyboard tab's plan, in one request to the writer, shown the picture the video starts on ("picture", a data URL) when its
+    model can see: the scene as one H3 prompt, each shot with its own, and a picture prompt for each shot's opening and the ending. "look"
+    is the prompt that made the picture: its style, looks and <lora:> tags are kept. With "has_picture" the first shot gets no picture
+    prompt: it starts on the user's. A plan that can't be used is asked for again (PLAN_TRIES), then its seconds are made to fit."""
+    idea, seconds, made_by = str(request.get("idea") or "").strip(), int(request.get("seconds") or 20), str(request.get("look") or "").strip()
     if not idea:
         raise WorkflowError("say what the video should show")
+    own, picture = bool(request.get("has_picture")), str(request.get("picture") or "")
+    sees = bool(picture) and not vision_problem(config, role)
     ask = storyboard_model(config, role)
-    look = str(request.get("look") or "").strip()
-    if not look:
-        print("Storyboard: writing the look", flush=True)
-        look = ask(STORYBOARD_LOOK, idea)
-    print("Storyboard: writing the shots", flush=True)
-    count = max(2, min(seconds // 5, SHOTS_MAX))  # the planner takes no more, so a 30 s video's shots are 6 s each
-    # one shot more for each second place the idea sends the camera
-    most = min(SHOTS_MAX, count + sum(max(0, len(CAMERA_MOVE.findall(s)) - 1) for s in camera_sentences(idea)))
-    system = STORYBOARD_SCRIPT.format(count=count, each=seconds // count, most=most)
-    user = f"LOOK:\n{LORA_TAG.sub('', look)}\n\nIDEA:\n{idea}"
-    lines = lambda text: [s.strip() for s in re.split(r"(?m)^\W*(?=Shot \d)", text) if s.startswith("Shot")]
-    video, again = ask(system, user), 0
-    wrong = lambda shots: ((f"that is {len(shots)} shots; write at most {most}" if len(shots) > most else "")
-                           or camera_moves_twice(shots) or dropped_camera(idea, shots))
-    while (problem := wrong(lines(video))) and again < PLAN_TRIES:
+    words = f"ORIGINAL PROMPT:\n{LORA_TAG.sub('', made_by)}\n\n" * bool(made_by) + f"THE USER'S IDEA:\n{idea}"
+
+    def write(said: str) -> str:
+        nonlocal sees
+        system = STORYBOARD_PLAN.replace("SECONDS", str(seconds))
+        if sees:
+            try:
+                return ask(system.replace("START", STORYBOARD_SEEN), [{"type": "image_url", "image_url": {"url": picture}}, {"type": "text", "text": said}])
+            except WorkflowError as blind:
+                print(f"Storyboard: the writer didn't take the picture, going on without it: {blind}", flush=True)
+                sees = False
+        return ask(system.replace("START", STORYBOARD_UNSEEN if own else STORYBOARD_NO_PICTURE), said)
+    print("Storyboard: planning the shots", flush=True)
+    text, again = write(words), 0
+    while (problem := scene_problem(plan := scene_plan(text), seconds, idea)) and again < PLAN_TRIES:
         again += 1
-        print(f"Storyboard: asking for the shots again ({again} of {PLAN_TRIES}): {problem}", flush=True)
-        video = ask(system, f"{user}\n\nYOUR LAST ANSWER:\n{video}\n\nIt can't be used: {problem}. Write the shots again.")
-    if len(lines(video)) > count:  # a second camera move got its own shot: 5 s more for each
-        seconds = 5 * min(len(lines(video)), most)
-    kept: list[str] = []
-    shots = split_video_prompt(config, role, video, seconds, fps, 5, h3="reference", kept=kept, check_moves=True)
-    if len(shots) < 2:
-        raise WorkflowError("the writer kept the idea as one shot; try a longer length or describe more beats")
-    plan = plan_json(kept[-1]) if kept else {}
-    items = [i for i in plan.get("shots") or [] if isinstance(i, dict) and str(i.get("action") or "").strip()]
-    if len(items) == len(shots):  # a still each, so every later shot is a cut
-        for item in items[1:]:
-            item["cut"] = True
-        plan["shots"] = items
-        shots = h3_shots(json.dumps(plan), [{"seconds": s["seconds"]} for s in shots], "reference", board=True)
-    else:
-        plan = {}
-    out = []
-    main = next((str(c["name"]).strip() for c in plan.get("cast") or [] if isinstance(c, dict) and str(c.get("name") or "").strip()), "")
-    for k, shot in enumerate(shots):
-        action = str(items[k]["action"]) if plan else shot["prompt"]
-        still = {"camera": "", "picture": ""}
-        if k or not request.get("has_picture"):
-            print(f"Storyboard: writing shot {k + 1} of {len(shots)}'s picture prompt", flush=True)
-            # the video starts on shot 1's still; a later cut's still can land partway in (the launcher words the prompt for it)
-            still = storyboard_still(ask, look, action, seconds=int(shot["seconds"]) if k and plan and request.get("timed_stills") else 0)
-        before = still.get("before", "")
-        out.append({**shot, "cut": k > 0, "camera": still["camera"], "action": action, "picture": still["picture"],
-                    "still_at": still.get("still_at", 0.0),
-                    "before": re.sub(re.escape(main), "<Subject 1>", before, flags=re.I) if main else before,
-                    "summary": str(items[k].get("summary") or "") if plan else ""})
-    return {"look": look, "video_prompt": video, "plan": plan, "shots": out}
+        print(f"Storyboard: asking for the plan again ({again} of {PLAN_TRIES}): {problem}", flush=True)
+        text = write(f"{words}\n\nYOUR LAST ANSWER:\n{text}\n\nIt can't be used: {problem}. Write it again.")
+    if not plan:
+        raise WorkflowError("the writer gave no usable plan; try again or pick another writer")
+    if len(plan["shots"]) == 1 and seconds > VIDEO_MAX_SECONDS:
+        raise WorkflowError(f"the idea has no cut, and one shot can't be longer than {VIDEO_MAX_SECONDS} s: pick a shorter length or ask for a cut")
+    for shot, length in zip(plan["shots"], clip_timing(fit_seconds([s["seconds"] for s in plan["shots"]], seconds), [s["action"] for s in plan["shots"]])):
+        shot["seconds"] = length
+    if not sees:  # a box of a picture nobody looked at
+        plan["cast"] = [{k: v for k, v in c.items() if k != "box"} for c in plan["cast"]]
+    plan["look"] = plan["look"] or LORA_TAG.sub("", made_by).strip()
+    look, names, scene = plan["look"] + "".join(LORA_TAG.findall(made_by)), {c["name"] for c in plan["cast"]}, storyboard_scene(plan)
+    refers = lambda part: bool(names & set(part["in_view"]))
+    spoken = lambda action: re.sub(r"<d>\s*(?:\[[^\]]*\])?\s*(.*?)\s*</d>", r'"\1"', action)
+    shots = [{**made, "cut": k > 0, "camera": s["camera"], "action": s["action"], "summary": s["summary"], "refer": refers(s), "still_at": 0.0,
+              "picture": "" if own and not k else scene_picture(plan, look, k)} for k, (s, made) in enumerate(zip(plan["shots"], storyboard_shots(plan)))]
+    ending = plan["ending"]
+    return {"look": look, "plan": plan, "scene": scene, "saw_picture": sees, "shots": shots,
+            "video_prompt": "\n".join(f"Shot {k} ({s['seconds']} s), {s['framing'].rstrip('.')}: {spoken(s['action'])}" for k, s in enumerate(plan["shots"], 1)),
+            **({"ending": {"camera": ending["camera"], "refer": refers(ending), "picture": scene_picture(plan, look, len(shots))}} if scene and ending["picture"] else {})}
 
 
 def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
-    """One shot changed as the user asks (request "change"): its new still prompt, camera and action, and its video prompt rebuilt
-    from the plan when there is one."""
+    """One shot, or the ending (the index after the last shot), changed as the user asks: its new picture prompt, camera and action, and
+    the scene's and the shot's video prompts rebuilt from the plan."""
     change = request["revise"]
     k, plan = int(change.get("index") or 0), change.get("plan") or {}
-    still = storyboard_still(storyboard_model(config, role), str(change.get("look") or ""), str(change.get("action") or ""),
-                             str(change.get("change") or ""),
-                             int(change.get("seconds") or 0) if k and request.get("timed_stills") else 0)
-    items = plan.get("shots") or []
-    cast = next((str(c["name"]).strip() for c in plan.get("cast") or [] if isinstance(c, dict) and str(c.get("name") or "").strip()), "")
-    if cast:
-        still["before"] = re.sub(re.escape(cast), "<Subject 1>", still["before"], flags=re.I)
-    if 0 <= k < len(items):
-        items[k]["action"] = still["action"]
-        shots = h3_shots(json.dumps(plan), [{"seconds": 5} for _ in items], "reference", board=True)
-        still |= {"prompt": shots[k]["prompt"], "plan": plan}
-    return still
+    if "ending" not in plan or not 0 <= k <= len(plan["shots"]):
+        raise WorkflowError("this storyboard is from before the app rendered it in one pass: press Write the shots again first")
+    last = k == len(plan["shots"])
+    shot = plan["shots"][min(k, len(plan["shots"]) - 1)]
+    part = plan["ending"] if last else shot
+    keys = ("camera", "place", "picture", "shown") if last else ("camera", "place", "framing", "opening", "shown")
+    told = {"who": part["in_view"], **{key: part[key] for key in keys}, "action": shot["action"]}  # the ending: the last shot's action runs into it
+    people = "\n".join(f"{c['name']}: {c['look']}" for c in plan["cast"])
+    reply = plan_json(storyboard_model(config, role)(STORYBOARD_CHANGE, f"PEOPLE:\n{people}\n\nPART:\n{json.dumps(told, ensure_ascii=False)}\n\nCHANGE: {change.get('change')}"))
+    if not reply:
+        raise WorkflowError("the writer gave no usable change")
+    told |= {key: value for key, value in reply.items() if key in told and value not in ("", None)}
+    # read back as a writer's reply is, so a wrong type or a name in other capitals is settled in one place
+    read = scene_plan(json.dumps({"cast": plan["cast"], "shots": [{**told, "seconds": shot["seconds"]}], "ending": told}))
+    if not read:
+        raise WorkflowError("the writer gave no usable change")
+    fresh = read["ending"] if last else read["shots"][0]
+    part |= {"in_view": fresh["in_view"], **{key: fresh[key] for key in keys}}
+    shot["action"] = read["shots"][0]["action"]
+    look = str(change.get("look") or "").strip() or plan["look"]
+    return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scene": storyboard_scene(plan),
+            "refer": bool({c["name"] for c in plan["cast"]} & set(part["in_view"])), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
 
 
 SUGGEST_PROMPT = ("Write the message the user is most likely to send next: a few words to one sentence, in the user's own voice "
