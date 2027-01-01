@@ -29,7 +29,7 @@ public partial class MainWindow
     {
         void Show() => SetVideoState(0, "Storyboard: " + _sbStatus.Text);
         _plans++; // busy from here to the queue
-        var gated = false;
+        var (gated, made) = (false, false);
         try
         {
             SetVideoState(0, "Waiting for the film ahead…");
@@ -57,6 +57,7 @@ public partial class MainWindow
                 throw new ComfyException($"{BoardName(bare)}: {(bare.Failed.Length > 0 ? bare.Failed : "its picture wasn't painted")}");
             SaveBoard(VideoGen.FilmsFolder, job.Prompt, _board[0].Own ? "" : job.Aspect);
             _sbStatus.Text = "Filmed from the Video tab. Change a shot here and send it to film it again.";
+            made = true;
             return job with { FirstFrame = _board[0].Still };
         }
         catch (OperationCanceledException)
@@ -79,6 +80,8 @@ public partial class MainWindow
                 _filmGate.Release();
             MarkBoard();
             VideoChanged?.Invoke();
+            if (forChat && !made) // no video follows to give the chat its model back
+                Forget(RestoreAfterImageAsync(chat: true));
         }
     }
 

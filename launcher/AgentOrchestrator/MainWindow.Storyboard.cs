@@ -528,7 +528,7 @@ public partial class MainWindow
         _sbShots.Children.Clear();
         _sbCast.Clear();
         if (made.TryGetProperty("cast", out var cast))
-            _sbCast.AddRange(cast.EnumerateArray().Select(c => new BoardFace(Str(c, "name"), Str(c, "picture"), "")));
+            _sbCast.AddRange(cast.EnumerateArray().Select(c => new BoardFace(Str(c, "name"), Str(c, "picture"), Str(c, "still")))); // still: the live test's
         _sbPage = 0;
         foreach (var shot in made.GetProperty("shots").EnumerateArray())
             AddBoardShot(new BoardShot

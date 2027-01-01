@@ -1658,6 +1658,15 @@ public partial class MainWindow
             if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
                 return Fail($"restore after a chat's picture with Keep both on: calls [{Calls()}]");
             await StrataStopHereAsync();
+            // a chat's film: its pictures leave Strata off and remembered, for the film's video to give back
+            Clear();
+            (_settings.ImageKeepBoth, loaded, _filmForChat) = (false, false, true);
+            _restoreStrata = (false, true, 196608);
+            try { await RestoreAfterImageAsync(); }
+            finally { _filmForChat = false; }
+            if (Saw("launch --preset Best Speed") || _restoreStrata is null)
+                return Fail($"a film's picture for a chat: remembered {_restoreStrata is not null}, calls [{Calls()}]");
+            _restoreStrata = null;
             // a turn's pictures in a row: Strata comes back RestoreDelay after the last one, not between them; a message sent
             // meanwhile brings it back at once
             var delay = RestoreDelay;

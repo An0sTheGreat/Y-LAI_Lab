@@ -1305,6 +1305,8 @@ public partial class MainWindow
 
     private async Task RestoreAfterImageAsync(bool? chat = null)
     {
+        if (_filmForChat)
+            return; // a film's picture: the chat's model comes back after the film (FilmAsync, or its video's end)
         Interlocked.Increment(ref _restoring);
         try { await RestoreDisplacedAsync(chat ?? _chatPicture); }
         finally { Interlocked.Decrement(ref _restoring); }
