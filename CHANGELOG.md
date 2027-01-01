@@ -8,11 +8,16 @@ sections without the headings show as they are.
 
 ## Next publish
 ### Desktop App
-- A storyboard of up to 20 s now renders as one video instead of shot by shot, so the people, the place and the light stay the same throughout. Cuts land where your idea has them, and only there. Longer storyboards still render shot by shot.
+- One sentence is now enough for a film. With MiniMax H3 and "Direct longer videos" on (it was "Split long videos into shots"), Generate writes a small story with its shots and camera moves, paints a picture for each shot, looks at every picture and repaints a faulty one, and renders it all in one pass. It works with a local shot planner that has vision, so nothing leaves your PC.
+- Chats that make videos use the same director: ask for a film in your own words.
+- The Storyboard tab shows the film's shots, so you can change one and film it again. The storyboard you had before comes back with "Back to my storyboard".
+- "Paint the stills" checks its pictures too, and repaints one with a wrong person, a missing object, an extra arm or the wrong framing. What it couldn't fix is written on the shot's card.
+- A video with very quiet sound is brought to a normal level.
+- A storyboard of up to 20 s now renders as one video instead of shot by shot, so the people, the place and the light stay the same throughout. Cuts land where your idea has them, and only there.
+- A longer storyboard, or one at a Quality your graphics card can't hold for its whole length, is filmed in parts that meet at a cut. So a 20 s film at Quality 1.0 MP comes out at 1344x768 on a 16 GB card, in about twice the time.
 - The Storyboard writer sees your picture (Claude, or a local model with vision) and plans the whole scene at once. A camera that follows, whips or pulls back stays in one shot.
 - Each shot's picture is painted from your first frame, so characters keep their face and clothes. It needs Krea 2 and a character reference (435 MB), which the Storyboard page offers to download when it is missing.
 - A storyboard has one more picture: the one the video ends on.
-- A storyboard's video size is lowered by itself to what your graphics card can hold for its length.
 - To change a shot of a storyboard written before this update, write the shots again first.
 ### Web App
 - The phone's Storyboard shows the ending picture as a card of its own.

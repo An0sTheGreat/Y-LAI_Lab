@@ -129,7 +129,7 @@ public partial class MainWindow
     }
 
     // What is seriously wrong with these shots' pictures, and the words to mend it, as the writer's model sees them; nothing for a writer that
-    // can't see, or whose look failed: the pictures stand. Looking at shot 1 also finds its people, for their own references (BoardScene).
+    // can't see, or whose look failed: the pictures stand. Looking at shot 1 also finds its people, for their own references (BoardScenes).
     private async Task<Dictionary<BoardShot, (IReadOnlyList<string> Faults, string Fix)>> CheckStillsAsync(IReadOnlyList<BoardShot> shots)
     {
         var found = new Dictionary<BoardShot, (IReadOnlyList<string>, string)>();
@@ -152,7 +152,7 @@ public partial class MainWindow
                 if (shots.FirstOrDefault(s => s.Index == check.GetProperty("index").GetInt32()) is { } s)
                     found[s] = ([.. check.GetProperty("faults").EnumerateArray().Select(f => f.GetString()!)], Str(check, "fix"));
             if (made.TryGetProperty("plan", out var plan))
-                (_sbPlan, _sbScene, _sbBoxed) = (JsonNode.Parse(plan.GetRawText()), Str(made, "scene"), still);
+                (_sbPlan, _sbScene, _sbBoxed) = (JsonNode.Parse(plan.GetRawText()), made.GetProperty("scenes").GetRawText(), still);
         }
         catch (OperationCanceledException) { _sbStopped = true; }
         catch (Exception x) when (x is ComfyException or IOException or JsonException or InvalidOperationException or KeyNotFoundException or System.ComponentModel.Win32Exception)

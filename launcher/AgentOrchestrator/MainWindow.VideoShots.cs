@@ -58,20 +58,21 @@ public partial class MainWindow
                 else
                 {
                     boards = VideoGen.FilmsFolder;
-                    if (replan || VideoGen.SavedScene(boards, job.Prompt, job.Seconds) is null)
+                    if (replan || VideoGen.SavedScenes(boards, job.Prompt, job.Seconds) is null)
                     {
                         using var filming = CancellationTokenSource.CreateLinkedTokenSource(ct, _planCts.Token);
                         job = await FilmAsync(job, forChat, filming.Token);
                     }
                 }
-            if (job.Seconds <= VideoGen.MaxSeconds && VideoGen.SavedScene(boards, job.Prompt, job.Seconds) is { } scene)
+            if (VideoGen.SavedScenes(boards, job.Prompt, job.Seconds) is [var scene, .. var more])
             {
-                Log($"Shots: the Storyboard of this prompt in one render, with {scene.Pictures.Count} pictures");
-                return await EnqueueVideo(job with { Scene = scene, Sent = VideoGen.ScenePrompt(scene), FirstFrame = scene.Pictures[0].Path }, forChat);
+                Log($"Shots: the Storyboard of this prompt in {(more.Count == 0 ? "one render" : $"{more.Count + 1} renders")}, with {scene.Pictures.Count + more.Sum(s => s.Pictures.Count)} pictures");
+                return await EnqueueVideo(job with { Scene = more.Count == 0 ? scene : null, Parts = more.Count == 0 ? null : [scene, .. more], FirstFrame = scene.Pictures[0].Path,
+                    Sent = string.Join("\n\n", more.Prepend(scene).Select(VideoGen.ScenePrompt)) }, forChat);
             }
             if (job.FirstFrame is { Length: > 0 } && VideoGen.SavedPlan(boards, job.Prompt, job.Seconds, VideoGen.BoardShotMin) is { } board)
             {
-                Log($"Shots: the Storyboard of this prompt shot by shot ({(job.Seconds > VideoGen.MaxSeconds ? $"over {VideoGen.MaxSeconds} s" : "one of its pictures is gone, or it is from an older version")}): "
+                Log($"Shots: the Storyboard of this prompt shot by shot (one of its pictures is gone, or it is from an older version): "
                     + $"{board.Count} shots, {board.Count(x => x.Picture is not null)} stills");
                 return await EnqueueVideo(job with { Shots = board }, forChat);
             }
@@ -258,27 +259,75 @@ public partial class MainWindow
             frame = still;
         }
 
-        SetVideoState(99, "Joining the shots…");
-        var joinStart = Stopwatch.GetTimestamp();
-        var joined = Path.Combine(work, "joined.mp4");
-        try { await JoinShotsAsync(joined, job.Fps, files, s.OnTwos, ct, VideoGen.JoinOverlaps(shots, reference is not null)); }
-        catch (Exception x) when (x is not OperationCanceledException and not ComfyException) { throw new ComfyException("Couldn't join the shots: " + x.Message); }
-        Log($"Video time: shots joined in {VideoTook(joinStart)}");
-        var whole = job with { Seed = seed, Shots = null };
-        var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, whole, null, "video/yl-video"), job.FirstFrame, home,
-            async (target, c) => { await using var from = File.OpenRead(joined); await from.CopyToAsync(target, c); }, CancellationToken.None, // joined: a Cancel now keeps it whole
-            new JsonObject { ["seconds"] = job.Seconds });
+        var mp4 = await SaveJoinedAsync(template, job with { Seed = seed, Shots = null }, files, VideoGen.JoinOverlaps(shots, reference is not null), work, home, ct);
         var name = Path.GetFileNameWithoutExtension(mp4);
         var sidecar = Path.ChangeExtension(mp4, ".json");
         var side = JsonNode.Parse(File.ReadAllText(sidecar))!.AsObject();
         side["shots"] = name + "-shots/shots.json";
         File.WriteAllText(sidecar, side.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-        File.Delete(joined);
         File.WriteAllText(Path.Combine(work, "shots.json"), VideoGen.ShotsJson(shots).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         Directory.Move(work, Path.Combine(home, name + "-shots"));
         if (next.OutFolder is null) // another PC's temp folder: the share code deletes it whole
             MediaFiles.KeepOnlyPlan(Path.Combine(home, name + "-shots")); // the clips and stills go; the plan stays for a regenerate
         return mp4;
+    }
+
+    // The rendered pieces joined into the job's one video, in `home` with its sidecar.
+    private async Task<string> SaveJoinedAsync(JsonObject template, VideoJob whole, IReadOnlyList<string> files, int[]? overlaps, string work, string home, CancellationToken ct)
+    {
+        SetVideoState(99, "Joining the shots…");
+        var joinStart = Stopwatch.GetTimestamp();
+        var joined = Path.Combine(work, "joined.mp4");
+        try { await JoinShotsAsync(joined, whole.Fps, files, _settings.VideoGen.OnTwos, ct, overlaps); }
+        catch (Exception x) when (x is not OperationCanceledException and not ComfyException) { throw new ComfyException("Couldn't join the shots: " + x.Message); }
+        Log($"Video time: shots joined in {VideoTook(joinStart)}");
+        var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, whole, null, "video/yl-video"), whole.FirstFrame, home,
+            async (target, c) => { await using var from = File.OpenRead(joined); await from.CopyToAsync(target, c); }, CancellationToken.None, // joined: a Cancel now keeps it whole
+            new JsonObject { ["seconds"] = whole.Seconds });
+        File.Delete(joined);
+        return mp4;
+    }
+
+    // A storyboard too long, or picked too fine, for one render (VideoJob.Parts): each part rendered with its own pictures, all at one size and
+    // seed, and joined at the cuts they meet at. Each part's sound is levelled first: H3's loudness differs from render to render.
+    private async Task<string> RenderPartsAsync(ComfyRunner runner, ComfyServer srv, JsonObject template, QueuedVideo next, CancellationToken ct)
+    {
+        var job = next.Job with { Seed = next.Job.Seed >= 0 ? next.Job.Seed : Random.Shared.NextInt64(1L << 48) };
+        var (parts, s) = (job.Parts!, _settings.VideoGen);
+        var home = next.OutFolder ?? VideoGen.VideosFolder;
+        var work = Path.Combine(home, "shots-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(work);
+        var (w, h) = await SceneSizeAsync(parts[0].Pictures[0].Path, job.Megapixels, parts.Max(p => p.Seconds));
+        var files = new List<string>();
+        foreach (var (part, n) in parts.Select((p, i) => (p, i)))
+        {
+            var one = job with { Parts = null, Scene = part with { Width = w, Height = h }, Seconds = part.Seconds, Sent = VideoGen.ScenePrompt(part), Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode };
+            var start = Stopwatch.GetTimestamp();
+            var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, null, "video/yl-shot"), part.Pictures[0].Path, work,
+                new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / parts.Count * 100, $"Part {n + 1} of {parts.Count} · {p.Step} · {w}×{h}")), ct,
+                log: line => Dispatcher.BeginInvoke(() => Log(line)), pictures: part.Pictures.Select(p => p.Path).ToList());
+            Log($"Video time: part {n + 1} of {parts.Count} rendered in {VideoTook(start)}");
+            var named = Path.Combine(work, $"part{n + 1}.mp4");
+            File.Move(made, named);
+            await LevelSoundAsync(named, ct);
+            files.Add(named);
+        }
+        var mp4 = await SaveJoinedAsync(template, job with { Parts = null }, files, new int[parts.Count - 1], work, home, ct);
+        StampSent(mp4, job);
+        Directory.Delete(work, recursive: true);
+        return mp4;
+    }
+
+    // The size a storyboard renders at: its first picture's shape, at the Quality picked or the most the card holds for that length.
+    private async Task<(int W, int H)> SceneSizeAsync(string picture, double megapixels, int seconds)
+    {
+        var (w, h) = ImageMetadata.PixelSize(picture);
+        if (w == 0)
+            throw new ComfyException("The storyboard's first picture couldn't be read.");
+        await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)); // the phone can start one before the Video page was ever opened
+        var size = VideoGen.SceneSize(w, h, VideoGen.FitMegapixels(megapixels, seconds, VideoTotalGb()));
+        Log($"Video: the storyboard renders at {size.W}x{size.H} ({megapixels:0.00} MP picked)");
+        return size;
     }
 
     // Upscale to 1080p (VideoGenSettings.Upscale), in place: engine\video_upscale.py with the video engine's Python and Real-ESRGAN.

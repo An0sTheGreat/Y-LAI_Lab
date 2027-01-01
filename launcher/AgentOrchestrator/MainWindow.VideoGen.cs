@@ -652,7 +652,7 @@ public partial class MainWindow
             return row;
         }
         _vidSplit = new CheckBox { Tag = "VideosSplitShots", IsChecked = vs.SplitShots,
-            ToolTip = "Videos of 6 s or more. MiniMax H3: the planner writes the story from your prompt, a picture is painted and checked for each shot, and the film renders in one pass (up to 20 s; longer ones shot by shot). LTX: shots of 3 to 6 s, joined. Up to 30 s." };
+            ToolTip = "Videos of 6 s or more. MiniMax H3: the planner writes the story from your prompt, a picture is painted and checked for each shot, and the film renders in one pass, or in parts that meet at a cut when it is over 20 s or the Quality picked is too fine for your card at once. LTX: shots of 3 to 6 s, joined. Up to 30 s." };
         _vidSplit.Click += (_, _) =>
         {
             vs.SplitShots = _vidSplit.IsChecked == true;

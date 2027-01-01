@@ -70,7 +70,7 @@ public partial class MainWindow
     private int _sbPage;
     private string _sbPicture = "", _sbPictureShape = "", _sbVideoPrompt = "";
     private string _sbBoxed = ""; // the picture the plan's boxes around its people were drawn on
-    private string _sbScene = ""; // the whole board as one H3 prompt (orchestrator.h3_scene), "" over one render's length
+    private string _sbScene = ""; // the board as H3 prompts, one for each render (orchestrator.storyboard_scenes), as JSON
     private JsonNode? _sbPlan;
     private long _sbSeed; // one seed for every still of a board
     private CancellationTokenSource? _sbCts; // the running write or job
@@ -440,6 +440,8 @@ public partial class MainWindow
     {
         var writer = (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? "planner";
         request["worker"] = WriterWire(writer);
+        await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes));
+        request["most"] = VideoGen.ScenePartSeconds(_settings.VideoGen.Megapixels, VideoTotalGb());
         var gated = false;
         _plans++;
         try
@@ -512,7 +514,7 @@ public partial class MainWindow
     private void ShowBoard(JsonElement made, string picture)
     {
         _sbLook.Text = Str(made, "look");
-        (_sbVideoPrompt, _sbScene) = (Str(made, "video_prompt"), Str(made, "scene"));
+        (_sbVideoPrompt, _sbScene) = (Str(made, "video_prompt"), made.TryGetProperty("scenes", out var scenes) ? scenes.GetRawText() : "");
         _sbPlan = made.TryGetProperty("plan", out var plan) ? JsonNode.Parse(plan.GetRawText()) : null;
         (_sbSeed, _sbBoxed) = (Random.Shared.Next(), picture);
         _board.Clear();
@@ -743,7 +745,7 @@ public partial class MainWindow
         {
             var made = await AskBoardAsync(new JsonObject { ["revise"] = new JsonObject { ["index"] = s.Index, ["look"] = _sbLook.Text.Trim(), ["plan"] = _sbPlan?.DeepClone(), ["change"] = job.Change } }, cts.Token);
             (s.End ? _board[s.Index - 1] : s).Action = Str(made, "action"); // the last shot runs into the ending
-            (_sbScene, s.Refer, s.Alone) = (Str(made, "scene"), BoardRefers(made), BoardAlone(made));
+            (_sbScene, s.Refer, s.Alone) = (made.GetProperty("scenes").GetRawText(), BoardRefers(made), BoardAlone(made));
             if (Str(made, "prompt") is { Length: > 0 } prompt)
                 s.Prompt = prompt;
             if (made.TryGetProperty("plan", out var plan))
@@ -922,27 +924,34 @@ public partial class MainWindow
 
     private void SaveBoard(string folder, string prompt) => VideoGen.SaveStoryboard(folder, prompt, _board.Sum(s => s.Seconds),
         [.. _board.Where(s => !s.End).Select(s => new VideoShot(s.Seconds, s.Prompt, s.Index > 0, s.Index > 0 ? s.Still : null, s.Index > 0 ? s.At : 0, s.Index > 0 ? s.Before : ""))],
-        BoardScene());
+        BoardScenes());
 
-    // The board for one render (VideoGen.SavedScene): the first frame, each character cut out of it where the writer saw them, every later
-    // shot's picture on its cut (or further in, "Picture at"), and the ending. null for a board longer than one render. Another picture
+    // The board's renders (VideoGen.SavedScenes): the part's first frame, each character cut out of it where the writer saw them, every later
+    // shot's picture on its cut (or further in, "Picture at"), and the ending. null for a board from before this. Another picture
     // on shot 1 than the one the boxes were drawn on: its characters go by the whole picture.
-    private VideoScene? BoardScene()
+    private List<VideoScene>? BoardScenes()
     {
         if (_sbScene.Length == 0)
             return null;
-        List<ScenePicture> pictures = [new("first", _board[0].Still, 0)];
-        for (var k = 1; k <= ((_sbPlan?["cast"] as JsonArray)?.Count ?? 0); k++)
-            if (CastPicture(k) is { } person)
-                pictures.Add(new($"cast{k}", person));
-        double cut = 0;
-        foreach (var s in _board)
+        List<VideoScene> made = [];
+        foreach (var part in JsonNode.Parse(_sbScene)!.AsArray())
         {
-            if (s.Index > 0)
-                pictures.Add(s.End ? new("end", s.Still, cut) : new($"shot{s.Index + 1}", s.Still, cut + s.At, s.At));
-            cut += s.Seconds;
+            var (from, count) = ((int)part!["from"]!, (int)part["shots"]!);
+            List<ScenePicture> pictures = [new("first", _board[from].Still, 0)];
+            for (var k = 1; k <= ((_sbPlan?["cast"] as JsonArray)?.Count ?? 0); k++)
+                if (CastPicture(k) is { } person)
+                    pictures.Add(new($"cast{k}", person));
+            double cut = _board[from].Seconds;
+            foreach (var s in _board.Skip(from + 1).Take(count - 1))
+            {
+                pictures.Add(new($"shot{s.Index - from + 1}", s.Still, cut + s.At, s.At));
+                cut += s.Seconds;
+            }
+            if (_board.ElementAtOrDefault(from + count) is { End: true } end)
+                pictures.Add(new("end", end.Still, cut));
+            made.Add(new((string)part["prompt"]!, pictures, Seconds: (int)part["seconds"]!));
         }
-        return new(_sbScene, pictures);
+        return made;
     }
 
     // One of the cast cut out of the first frame where the writer saw them, by number; null without a box on this picture.
@@ -1288,11 +1297,10 @@ public partial class MainWindow
         }
         _vidBoardNote.Text = v.Model != VideoGen.MiniMaxH3 ? "Choose MiniMax H3 to use these stills."
             : !v.UsePlanner || !v.SplitShots ? "Turn on the shot planner and Direct longer videos to use these stills."
-            : BoardUse(v.Seconds);
+            : BoardUse();
     }
 
-    internal static string BoardUse(int seconds) => (seconds <= VideoGen.MaxSeconds ? "Generate makes one video of these, at Quality or the most your graphics card can hold for this length." : "Generate uses these.")
-        + " Reset to change the prompt, length or first frame.";
+    internal static string BoardUse() => "Generate films these in one pass, or in parts that meet at a cut. Reset to change the prompt, length or first frame.";
 
     // Takes the storyboard off the tab (the saved files and the Storyboard tab's board stay): no prompt or first frame, nothing locked.
     internal void ResetVideoStoryboard()
@@ -1415,8 +1423,8 @@ public partial class MainWindow
             var kept = VideoGen.SavedPlan(Path.Combine(folder, "storyboards"), _sbVideoPrompt, _board.Sum(s => s.Seconds), VideoGen.BoardShotMin, least: 1);
             report += $"status: {_sbStatus.Text}\nsaved plan for Video Generation: {kept?.Count ?? 0} shots\nsend enabled: {_sbSend.IsEnabled}\n";
         }
-        string Scene() => BoardScene() is { } scene
-            ? $"scene: {scene.Pictures.Count} pictures, pins {string.Join(" ", scene.Pictures.Where(p => p.At is not null).Select(p => FormattableString.Invariant($"{p.At}")))}\n" : "scene: none\n";
+        string Scene() => BoardScenes() is [var scene, ..] scenes
+            ? $"scene: {scenes.Count} part, {scene.Pictures.Count} pictures, pins {string.Join(" ", scene.Pictures.Where(p => p.At is not null).Select(p => FormattableString.Invariant($"{p.At}")))}\n" : "scene: none\n";
         if (_board.Count > 1 && _board.All(s => File.Exists(s.Still))) // the one-pass render's pictures; another first frame has no characters cut out of it
             report += Scene() + $"another picture on shot 1: {BoardSetStill(0, _board[0].Still)} | {Scene()}";
         if (_board.Count > 1) // a dropped picture, then the board saved and read back into a new page

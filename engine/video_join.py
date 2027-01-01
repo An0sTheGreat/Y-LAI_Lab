@@ -133,6 +133,11 @@ def join(out: str, fps: int, shots: list[str], twos: bool = False, overlap: int 
                     sound = pcm
                 else:  # overlap `fade` samples and drop the rest of the repeated frame's sound
                     pcm = pcm[:, drop - fade:]
+                    edge = min(round(rate * CROSSFADE_S), sound.shape[1], pcm.shape[1])
+                    if not fade and edge:  # a cut: nothing is played twice, so the sound dips into it
+                        ramp = np.linspace(0.0, 1.0, edge, dtype=np.float32)
+                        sound[:, -edge:] *= ramp[::-1]
+                        pcm = np.concatenate([pcm[:, :edge] * ramp, pcm[:, edge:]], axis=1)
                     if fade:
                         ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
                         sound[:, sound.shape[1] - fade:] = sound[:, sound.shape[1] - fade:] * (1 - ramp) + pcm[:, :fade] * ramp

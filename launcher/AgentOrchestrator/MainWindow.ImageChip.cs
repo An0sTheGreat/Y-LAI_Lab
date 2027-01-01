@@ -307,7 +307,7 @@ public partial class MainWindow
             VideoSettingsEdited();
             RefreshExtras();
         });
-        split.ToolTip = "Videos of 6 s or more. MiniMax H3: the planner writes the story from your prompt, a picture is painted and checked for each shot, and the film renders in one pass (up to 20 s; longer ones shot by shot). LTX: shots of 3 to 6 s, joined. Up to 30 s.";
+        split.ToolTip = "Videos of 6 s or more. MiniMax H3: the planner writes the story from your prompt, a picture is painted and checked for each shot, and the film renders in one pass, or in parts that meet at a cut when it is over 20 s or the Quality picked is too fine for your card at once. LTX: shots of 3 to 6 s, joined. Up to 30 s.";
         var onTwos = Switch("ChatVideoTwos", "Anime timing (on 2s)", vs.OnTwos, on => { vs.OnTwos = on; VideoSettingsEdited(); });
         onTwos.ToolTip = "Every other frame held for two: 12 drawings a second. Sound unchanged.";
         // Fast or Quality: as the tab's Look (its knobs set to the mode's defaults; H3's steps)

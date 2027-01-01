@@ -16,6 +16,7 @@ import codecs
 import contextlib
 import html
 import ipaddress
+import itertools
 import math
 import http.client
 import http.server
@@ -5012,6 +5013,8 @@ def scene_problem(plan: dict[str, Any], seconds: int, idea: str) -> str:
     most = VIDEO_MAX_SECONDS if len(shots) == 1 else SCENE_SHOT_MAX  # an idea with no cut is one shot, as long as one render
     wrong += [f"shot {k} is {s['seconds']} s; a shot is {SCENE_SHOT_MIN} to {most} s" for k, s in enumerate(shots, 1) if not SCENE_SHOT_MIN <= s["seconds"] <= most]
     wrong += [f"shot {k} shows {n}, who is not in the cast" for k, s in enumerate(shots, 1) for n in s["in_view"] if n not in names]
+    wrong += [f"shot {k} has somebody speak without the words: write the line as <d>[language] words</d>, or let them be silent" for k, s in enumerate(shots, 1)
+              if re.search(r"\b(?:speaks?|says?|whispers?|shouts?|asks?|answers?)\b", s["action"]) and "<d>" not in s["action"]]  # a mouth moves and mumbles
     plain = lambda text: re.sub(r"[\W_]+", " ", text).strip().casefold()
     held = plain(" ".join(s["action"] for s in shots))
     wrong += [f"the line \"{line.strip()}\" is missing" for line in re.findall(r'["\u201c\u300c]([^"\u201c\u201d\u300c\u300d]+)["\u201d\u300d]', idea) if plain(line) not in held]
@@ -5320,20 +5323,43 @@ def storyboard_shots(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return h3_shots(json.dumps({**plan, "shots": items}), [{"seconds": s["seconds"]} for s in items], "reference", board=True)
 
 
-def storyboard_scene(plan: dict[str, Any]) -> str:
-    """The one-pass prompt (h3_scene), "" for a storyboard longer than one render."""
-    return h3_scene(plan, ending=bool(plan["ending"]["picture"])) if sum(s["seconds"] for s in plan["shots"]) <= VIDEO_MAX_SECONDS else ""
+def scene_parts(lengths: list[int], most: int) -> list[tuple[int, int]]:
+    """The shots (their seconds) as the fewest runs (from, to) of at most `most` seconds, as even as they come: each run is one render, and
+    they meet at a cut. A shot longer than that is a run of its own."""
+    count = len(lengths)
+    for cuts in range(count):
+        runs = [[(a, b) for a, b in zip((0, *at), (*at, count))] for at in itertools.combinations(range(1, count), cuts)]
+        fits = [run for run in runs if all(sum(lengths[a:b]) <= most or b - a == 1 for a, b in run)]
+        if fits:
+            return min(fits, key=lambda run: max(sum(lengths[a:b]) for a, b in run))
+    return []
+
+
+def storyboard_scenes(plan: dict[str, Any], most: int) -> list[dict[str, Any]]:
+    """The storyboard as its renders: one H3 prompt (h3_scene) for each run of shots (scene_parts), "from" its first shot. The last one
+    runs into the ending."""
+    lengths = [s["seconds"] for s in plan["shots"]]
+    parts = scene_parts(lengths, min(most, VIDEO_MAX_SECONDS))
+    made = []
+    for k, (a, b) in enumerate(parts):
+        last = k == len(parts) - 1
+        music = [plan["music"]] if plan["music"] else []
+        if music and len(parts) > 1:  # each render draws its own sound: the joins are in the middle of the score, not at its start or end
+            music += ["The score is already playing as this part starts."] * (k > 0) + ["It is unfinished and goes on after this part."] * (not last)
+        made.append({"from": a, "shots": b - a, "seconds": sum(lengths[a:b]),
+                     "prompt": h3_scene({**plan, "shots": plan["shots"][a:b], "music": " ".join(music)}, ending=last and bool(plan["ending"]["picture"]))})
+    return made
 
 
 def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
     """The Storyboard tab's plan, in one request to the writer, shown the picture the video starts on ("picture", a data URL) when its
     model can see: the scene as one H3 prompt, each shot with its own, and a picture prompt for each shot's opening and the ending. "look"
     is the prompt that made the picture: its style, looks and <lora:> tags are kept. With "has_picture" the first shot gets no picture
-    prompt: it starts on the user's. A plan that can't be used is asked for again (PLAN_TRIES), then its seconds are made to fit."""
+    prompt: it starts on the user's. "most": the longest part one render may hold (storyboard_scenes). A plan that can't be used is asked for again (PLAN_TRIES), then its seconds are made to fit."""
     idea, seconds, made_by = str(request.get("idea") or "").strip(), int(request.get("seconds") or 20), str(request.get("look") or "").strip()
     if not idea:
         raise WorkflowError("say what the video should show")
-    own, picture = bool(request.get("has_picture")), str(request.get("picture") or "")
+    own, picture, most = bool(request.get("has_picture")), str(request.get("picture") or ""), int(request.get("most") or VIDEO_MAX_SECONDS)
     sees = bool(picture) and not vision_problem(config, role)
     ask = storyboard_model(config, role)
     words = f"ORIGINAL PROMPT:\n{LORA_TAG.sub('', made_by)}\n\n" * bool(made_by) + f"THE USER'S IDEA:\n{idea}"
@@ -5363,14 +5389,14 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
     if not sees:  # a box of a picture nobody looked at
         plan["cast"] = [{k: v for k, v in c.items() if k != "box"} for c in plan["cast"]]
     plan["look"] = plan["look"] or LORA_TAG.sub("", made_by).strip()
-    look, scene = plan["look"] + "".join(LORA_TAG.findall(made_by)), storyboard_scene(plan)
+    look = plan["look"] + "".join(LORA_TAG.findall(made_by))
     spoken = lambda action: re.sub(r"<d>\s*(?:\[[^\]]*\])?\s*(.*?)\s*</d>", r'"\1"', action)
     shots = [{**made, "cut": k > 0, "camera": s["camera"], "action": s["action"], "summary": s["summary"], **scene_reference(plan, s), "still_at": 0.0,
               "picture": "" if own and not k else scene_picture(plan, look, k)} for k, (s, made) in enumerate(zip(plan["shots"], storyboard_shots(plan)))]
     ending = plan["ending"]
-    return {"look": look, "plan": plan, "scene": scene, "saw_picture": sees, "shots": shots,
+    return {"look": look, "plan": plan, "scenes": storyboard_scenes(plan, most), "saw_picture": sees, "shots": shots,
             "video_prompt": "\n".join(f"Shot {k} ({s['seconds']} s), {s['framing'].rstrip('.')}: {spoken(s['action'])}" for k, s in enumerate(plan["shots"], 1)),
-            **({"ending": {"camera": ending["camera"], **scene_reference(plan, ending), "picture": scene_picture(plan, look, len(shots))}} if scene and ending["picture"] else {})}
+            **({"ending": {"camera": ending["camera"], **scene_reference(plan, ending), "picture": scene_picture(plan, look, len(shots))}} if ending["picture"] else {})}
 
 
 def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -5397,7 +5423,7 @@ def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any])
             bare = lambda name: str(name).strip().lower().removeprefix("the ")  # a model answers "robot" for "the robot"
             found = {bare(n): picture_box(b) for n, b in said["boxes"].items()}
             plan["cast"] = [{**c, **({"box": box} if (box := found.get(bare(c["name"]))) else {})} for c in plan["cast"]]
-            made = {"plan": plan, "scene": storyboard_scene(plan)}
+            made = {"plan": plan, "scenes": storyboard_scenes(plan, int(request.get("most") or VIDEO_MAX_SECONDS))}
     return {"checks": checks, **made}
 
 
@@ -5427,7 +5453,7 @@ def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]
     shot["action"] = read["shots"][0]["action"]
     look = str(change.get("look") or "").strip() or plan["look"]
     plan["look"] = LORA_TAG.sub("", look).strip()
-    return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scene": storyboard_scene(plan),
+    return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scenes": storyboard_scenes(plan, int(request.get("most") or VIDEO_MAX_SECONDS)),
             **scene_reference(plan, part), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
 
 

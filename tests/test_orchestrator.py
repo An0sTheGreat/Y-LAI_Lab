@@ -3142,7 +3142,7 @@ class ChatTests(unittest.TestCase):
         self.assertTrue(made["shots"][1]["picture"].endswith("<lora:style:1>"))
         self.assertEqual((made["ending"]["refer"], made["saw_picture"]), (False, True))
         self.assertIn("the whole lighthouse", made["ending"]["picture"])
-        self.assertEqual(made["scene"], orchestrator.h3_scene(made["plan"]))
+        self.assertEqual(made["scenes"], [{"from": 0, "shots": 4, "seconds": 20, "prompt": orchestrator.h3_scene(made["plan"])}])
         self.assertIn('Shot 4 (6 s), Close-up of the keeper: She smiles. The keeper, in a low voice, says: "Welcome home."', made["video_prompt"])
 
     def test_storyboard_paints_the_first_shot_too_without_a_picture(self):
@@ -3186,7 +3186,7 @@ class ChatTests(unittest.TestCase):
         with self._board_writer({"faults": [], "boxes": {"Keeper": [250, 100, 600, 980], "a ghost": [0, 0, 1, 1]}}) as asked:
             made = orchestrator.storyboard_check({}, "planner", request)
         self.assertEqual(made["plan"]["cast"][0]["box"], [0.25, 0.1, 0.6, 0.98])  # a local model's thousandths
-        self.assertIn("<Picture cast1>", made["scene"])
+        self.assertIn("<Picture cast1>", made["scenes"][0]["prompt"])
         self.assertEqual(sum(p["type"] == "image_url" for p in asked[0][-1]["content"]), 1)
 
     def test_storyboard_model_caps_a_local_models_thinking(self):
@@ -3254,16 +3254,31 @@ class ChatTests(unittest.TestCase):
             made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
         self.assertEqual([type(m[-1]["content"]) for m in asked], [str])
 
-    def test_storyboard_over_20_seconds_keeps_shot_prompts(self):
-        long = {**self.KEEPER, "shots": [{**s, "seconds": n} for s, n in zip(self.KEEPER["shots"], (8, 7, 7, 8))]}
+    def test_scene_parts_cut_a_film_into_even_parts_that_fit(self):
+        for lengths, most, parts in (([6, 4, 4, 6], 20, [(0, 4)]), ([6, 4, 4, 6], 10, [(0, 2), (2, 4)]), ([5] * 6, 20, [(0, 3), (3, 6)]), ([5, 5, 5, 5, 5], 20, [(0, 2), (2, 5)]),
+                                     ([12, 4, 4], 10, [(0, 1), (1, 3)]), ([2, 8, 2, 8], 10, [(0, 2), (2, 4)])):  # a shot over the limit is a part of its own
+            self.assertEqual(orchestrator.scene_parts(lengths, most), parts, (lengths, most))
+
+    def test_storyboard_over_one_render_is_filmed_in_parts(self):
+        long = {**self.KEEPER, "shots": [{**s, "seconds": n} for s, n in zip(self.KEEPER["shots"], (8, 7, 8, 7))]}
         with self._board_writer(long):
             made = orchestrator.storyboard_write({}, "planner", {**self.BOARD, "seconds": 30})
-        self.assertEqual((made["scene"], "ending" in made), ("", False))
-        for shot, framing in zip(made["shots"][1:], ("opens on wide shot from the side.", "opens on very wide shot over the water.", "opens on close-up of <Subject 1>.")):
+        self.assertEqual([(s["from"], s["shots"], s["seconds"]) for s in made["scenes"]], [(0, 2, 15), (2, 2, 15)])
+        one, two = (s["prompt"] for s in made["scenes"])
+        self.assertIn("one 15-second scene in 2 shots", two)
+        self.assertIn("<Picture first> is the first frame of [Shot 1].", two)  # shot 3's own picture opens the second part
+        self.assertIn("[Shot 2] At 00:08.000, the shot cuts to close-up", two)
+        self.assertEqual(("<Picture end>" in one, "<Picture end>" in two), (False, True))
+        self.assertIn("The score is already playing", two)
+        self.assertNotIn("already playing", one)
+        self.assertIn("goes on after", one)
+        self.assertIn("ending", made)
+        for shot, framing in zip(made["shots"][1:], ("opens on wide shot from the side.", "opens on very wide shot over the water.", "opens on close-up of <Subject 1>.")):  # its shots one by one still, when a picture is gone
             self.assertIn("<Picture 2> is the first frame of [Shot 1].", shot["prompt"])  # the lines VideoGen.PlaceStill rewords
             self.assertIn("<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.", shot["prompt"])
-            self.assertIn(orchestrator.H3_CUT_BOARD, shot["prompt"])
             self.assertIn(framing, shot["prompt"])
+        with self._board_writer(self.KEEPER):  # a finer picture: what fits the card at that size is shorter
+            self.assertEqual(len(orchestrator.storyboard_write({}, "planner", {**self.BOARD, "most": 10})["scenes"]), 2)
 
     def test_storyboard_revise_rebuilds_the_scene(self):
         plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
@@ -3273,8 +3288,8 @@ class ChatTests(unittest.TestCase):
         self.assertIn("she kneels", asked[0][-1]["content"])
         self.assertEqual((made["camera"], made["action"], made["refer"]), ("side view", "The keeper kneels and lights the lamp.", True))
         self.assertTrue(made["picture"].startswith("Gouache. Side view. The keeper kneels."))
-        self.assertIn("<Subject 1> kneels and lights the lamp.", made["scene"])
-        self.assertIn("\nGouache, with fluid motion", made["scene"])  # the Look as the user left it, without its tags
+        self.assertIn("<Subject 1> kneels and lights the lamp.", made["scenes"][0]["prompt"])
+        self.assertIn("\nGouache, with fluid motion", made["scenes"][0]["prompt"])  # the Look as the user left it, without its tags
         self.assertIn("kneels", made["prompt"])
         self.assertEqual(made["plan"]["shots"][1]["place"], "A dark glass lamp room")  # left out of the reply: as it was
         with self._board_writer({"camera": "from above", "picture": "The lighthouse from above"}):
@@ -3368,6 +3383,8 @@ class ChatTests(unittest.TestCase):
         self.assertIn("Farewell", orchestrator.scene_problem(plan, 20, 'She says \u201cFarewell.\u201d'))
         whole = {**plan, "shots": [{**plan["shots"][0], "seconds": 20}]}
         self.assertEqual(orchestrator.scene_problem(whole, 20, ""), "")  # no cuts: one shot of the whole length
+        mute = {**plan, "shots": [{**plan["shots"][0], "action": "The robot lifts the flower, then it speaks softly."}, *plan["shots"][1:]]}
+        self.assertIn("shot 1 has somebody speak without the words", orchestrator.scene_problem(mute, 20, ""))
         self.assertIn("20 s", orchestrator.scene_problem({**whole, "shots": [{**plan["shots"][0], "seconds": 25}]}, 25, ""))  # longer than one render
         stranger = {**plan, "shots": [{**plan["shots"][0], "in_view": ["a sailor"]}, *plan["shots"][1:]]}
         self.assertIn("a sailor", orchestrator.scene_problem(stranger, 20, ""))

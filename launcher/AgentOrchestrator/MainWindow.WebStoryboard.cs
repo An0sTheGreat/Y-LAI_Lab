@@ -130,7 +130,7 @@ public partial class MainWindow
             locked,
             note = v.Model != VideoGen.MiniMaxH3 ? "Choose MiniMax H3 to use these stills."
                 : !v.UsePlanner || !v.SplitShots ? "Turn on the shot planner and Direct longer videos to use these stills."
-                : BoardUse(v.Seconds),
+                : BoardUse(),
         };
     }
 

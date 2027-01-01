@@ -373,18 +373,15 @@ public partial class MainWindow
                         var job = next.Job; // another PC's job too: planned here (GenerateVideoForShareAsync)
                         if (job.Shots is { Count: > 1 })
                             mp4 = await RenderShotsAsync(runner, srv, template, next, one.Token);
+                        else if (job.Parts is { Count: > 1 })
+                            mp4 = await RenderPartsAsync(runner, srv, template, next, one.Token);
                         else
                         {
                             var size = ""; // a storyboard in one pass: its size, in the status line
                             if (job.Scene is { } scene)
                             {
-                                var (pw, ph) = ImageMetadata.PixelSize(scene.Pictures[0].Path);
-                                if (pw == 0)
-                                    throw new ComfyException("The storyboard's first picture couldn't be read.");
-                                await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)); // the phone can start one before the Video page was ever opened
-                                var (w, h) = VideoGen.SceneSize(pw, ph, VideoGen.FitMegapixels(job.Megapixels, job.Seconds, VideoTotalGb()));
+                                var (w, h) = await SceneSizeAsync(scene.Pictures[0].Path, job.Megapixels, job.Seconds);
                                 (job, size, frame) = (job with { Scene = scene with { Width = w, Height = h } }, $" · {w}×{h}", null);
-                                Log($"Video: the storyboard renders at {w}x{h} ({job.Megapixels:0.00} MP picked)");
                             }
                             mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, Encoder = _settings.VideoGen.TextEncoder, Mode = _settings.VideoGen.Mode, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
                                 next.Job.FirstFrame is { Length: > 0 } start ? start : null, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step + size)), one.Token,

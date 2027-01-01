@@ -95,6 +95,14 @@ class VideoJoinTests(unittest.TestCase):
         self.assertEqual(frames, 78)
         self.assertAlmostEqual(audio, 78 / 24, delta=0.05)
 
+    def test_join_fades_the_sound_around_a_cut_so_it_does_not_click(self):
+        import video_join
+        out = self.dir / "out.mp4"
+        self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 24)), str(clip(self.dir / "b.mp4", 24))], overlap=[0])
+        sound = video_join._sound(str(out), 48000, 48, 24)
+        self.assertLess(float(np.abs(sound[:, 47950:48050]).max()), 0.03)  # the tone is at 0.2
+        self.assertGreater(float(np.abs(sound[:, 46000:47000]).max()), 0.15)
+
     def test_join_a_cut_shot_keeps_all_its_frames(self):
         # a cut shot (H3's, drawn fresh) repeats nothing: 0 frames dropped there, the overlap still dropped at the other join
         out = self.dir / "out.mp4"
