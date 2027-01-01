@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## d4b4338 — 2027-01-01
 ### Desktop App
 - A film started from a chat has the whole graphics card: the model that plans its shots now leaves before the render, so the film starts and the chat answers sooner.
 
