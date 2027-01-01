@@ -597,10 +597,34 @@ public partial class MainWindow
             return "That picture couldn't be opened";
         _sbCast[who - 1].Still = path is null ? "" : KeepOwnPicture(path);
         ShowFaces();
-        MarkBoard(); // the shots they are in are stale now
-        if (path is null && _board.Where(s => !s.Own && !s.Dropped && s.People.Contains(who)).ToList() is { Count: > 0 } shots)
-            Forget(PaintAllAsync(shots));
+        Forget(RecastAsync(who, path is not null));
         return null;
+    }
+
+    // The shots' words follow one of the cast's new picture (orchestrator.storyboard_recast; no model): the user's own is described by nothing but
+    // itself, so the writer's words for somebody else don't fight it. Their shots are stale then; for a picture painted again they are painted too.
+    private async Task RecastAsync(int who, bool own)
+    {
+        _sbWriting = true;
+        MarkBoard();
+        try
+        {
+            var made = await RunEngineJsonAsync(new JsonObject { ["recast"] = new JsonObject { ["plan"] = _sbPlan?.DeepClone(), ["who"] = who, ["own"] = own, ["look"] = _sbLook.Text.Trim() } }, "--storyboard", Log, CancellationToken.None);
+            (_sbPlan, _sbScene) = (JsonNode.Parse(made.GetProperty("plan").GetRawText()), made.GetProperty("scenes").GetRawText());
+            foreach (var s in _board.Where(s => !s.Own && s.People.Contains(who)))
+                s.Text!.Text = made.GetProperty("pictures")[s.Index].GetString()!;
+        }
+        catch (Exception x) when (x is ComfyException or IOException or JsonException or InvalidOperationException or KeyNotFoundException or System.ComponentModel.Win32Exception)
+        {
+            Log($"Storyboard: the shots' words still describe the character as written: {x.Message}");
+        }
+        finally
+        {
+            _sbWriting = false;
+            MarkBoard();
+        }
+        if (!own && _board.Where(s => !s.Own && !s.Dropped && s.People.Contains(who)).ToList() is { Count: > 0 } shots)
+            await PaintAllAsync(shots);
     }
 
     private void AddBoardShot(BoardShot s)
@@ -1015,9 +1039,9 @@ public partial class MainWindow
         return null;
     }
 
-    private void SaveBoard(string folder, string prompt, string aspect = "") => VideoGen.SaveStoryboard(folder, prompt, _board.Sum(s => s.Seconds),
+    private void SaveBoard(string folder, string prompt, string from = "") => VideoGen.SaveStoryboard(folder, prompt, _board.Sum(s => s.Seconds),
         [.. _board.Where(s => !s.End).Select(s => new VideoShot(s.Seconds, s.Prompt, s.Index > 0, s.Index > 0 ? s.Still : null, s.Index > 0 ? s.At : 0, s.Index > 0 ? s.Before : ""))],
-        BoardScenes(), aspect);
+        BoardScenes(), from);
 
     // The board's renders (VideoGen.SavedScenes): the part's first frame, each character's own picture, every later
     // shot's picture on its cut (or further in, "Picture at"), and the ending. null for a board from before this. Another picture
@@ -1530,6 +1554,15 @@ public partial class MainWindow
             ? $"scene: {scenes.Count} ways, {scene.Pictures.Count} pictures, pins {string.Join(" ", scene.Pictures.Where(p => p.At is not null).Select(p => FormattableString.Invariant($"{p.At}")))}\n" : "scene: none\n";
         if (_board.Count > 1 && _board.All(s => File.Exists(s.Still))) // the one-pass render's pictures; another first frame has no characters cut out of it
             report += Scene() + $"another picture on shot 1: {BoardSetStill(0, _board[0].Still)} | {Scene()}";
+        if (_sbCast.Count > 0 && File.Exists(_board[0].Still)) // the user's own picture of somebody: the shots' words follow it
+        {
+            while (_sbWriting) // the web app's Write above, where there is an idea and an engine
+                await Task.Delay(100);
+            report += $"own face: {BoardSetFace(1, _board[0].Still)} | locked: {BoardSetFace(1, _board[0].Still)}";
+            while (_sbWriting)
+                await Task.Delay(100);
+            report += $" | {string.Join(" | ", _board.Select(s => $"{s.People.Contains(1)} {s.Picture.Contains("exactly as in their own picture")} {BoardStale(s)}"))}\n";
+        }
         if (_board.Count > 1) // a dropped picture, then the board saved and read back into a new page
         {
             report += $"drop: {BoardSetStill(1, _board[0].Still.Length > 0 ? _board[0].Still : picture)} | stale {BoardStale(_board[1])}\n";

@@ -3202,6 +3202,19 @@ class ChatTests(unittest.TestCase):
             orchestrator.storyboard_check({}, "planner", request)
         self.assertEqual([p["image_url"]["url"][-4:] for p in asked[0][-1]["content"] if p["type"] == "image_url"], ["DDDD", "BBBB"])
 
+    def test_storyboard_recast_follows_the_users_picture_and_back(self):
+        plan = orchestrator.scene_plan(json.dumps({**self.KEEPER, "shots": [{**s, "shown": {"the keeper": "an old woman, a cream collar"} if s["who"] else {}} for s in self.KEEPER["shots"]]}))
+        own = orchestrator.storyboard_recast({"recast": {"plan": json.loads(json.dumps(plan)), "who": 1, "own": True, "look": "Gouache <lora:style:1>"}})
+        self.assertEqual(len(own["pictures"]), 5)  # the ending's too
+        for text in (*own["pictures"], *(s["prompt"] for s in own["scenes"])):
+            self.assertNotIn("old woman", text)
+        self.assertIn("The keeper: " + orchestrator.OWN_LOOK, own["pictures"][0])
+        self.assertIn("The keeper is the only person in the picture.", own["pictures"][0])
+        self.assertTrue(own["pictures"][0].endswith("<lora:style:1>"))
+        self.assertIn(f"in <Picture cast1>: {orchestrator.OWN_LOOK}.", own["scenes"][-1]["prompt"])
+        back = orchestrator.storyboard_recast({"recast": {"plan": own["plan"], "who": 1, "own": False, "look": "Gouache"}})
+        self.assertIn("The keeper: a stout old woman, grey curls under a purple cap", back["pictures"][0])
+
     def test_storyboard_model_caps_a_local_models_thinking(self):
         sent, loads = [], []
         class Client:

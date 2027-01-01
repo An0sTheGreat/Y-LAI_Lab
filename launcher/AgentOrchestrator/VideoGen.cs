@@ -190,13 +190,13 @@ internal static class VideoGen
         [.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt, ["cut"] = x.Cut, ["picture"] = x.Picture, ["at"] = x.At, ["before"] = x.Before })];
 
     // The Storyboard tab's Send: its shots and stills in `folder` as a video's sidecar and shots file, so SavedPlan finds them by prompt.
-    public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots, IReadOnlyList<VideoScene>? scenes = null, string aspect = "")
+    public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots, IReadOnlyList<VideoScene>? scenes = null, string from = "") // from: what a film was made from, the user's first frame or an aspect
     {
         Directory.CreateDirectory(folder);
         var name = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
         var indented = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
         File.WriteAllText(Path.Combine(folder, name + "-shots.json"), ShotsJson(shots).ToJsonString(indented));
-        var side = new JsonObject { ["prompt"] = prompt, ["seconds"] = seconds, ["shots"] = name + "-shots.json", ["aspect"] = aspect };
+        var side = new JsonObject { ["prompt"] = prompt, ["seconds"] = seconds, ["shots"] = name + "-shots.json", ["from"] = from };
         if (scenes is { Count: > 0 })
             side["scenes"] = new JsonArray([.. scenes.Select(scene => new JsonObject
             {
@@ -208,7 +208,7 @@ internal static class VideoGen
     }
 
     // The newest storyboard's renders for this prompt and length, cut for a card that holds `most` seconds at once (ScenePartSeconds): one unless it is
-    // too long or too fine. null without one, or once one of its pictures is gone. film: one painted for this job's first frame, or its shape.
+    // too long or too fine. null without one, or once one of its pictures is gone. film: one made from this job's first frame (the board keeps its own copy of it), or painted in its shape.
     internal static List<VideoScene>? SavedScenes(string folder, string prompt, int seconds, int most, VideoJob? film = null)
     {
         if (!Directory.Exists(folder))
@@ -222,7 +222,7 @@ internal static class VideoGen
                     return null; // the newest one for it is rendered shot by shot
                 var scenes = all.Select(s => new VideoScene((string)s!["prompt"]!, [.. s["pictures"]!.AsArray().Select(p => new ScenePicture((string)p!["name"]!, (string)p["path"]!, (double?)p["at"], (double?)p["into"] ?? 0))],
                     Seconds: (int)s["seconds"]!, Most: (int)s["most"]!)).ToList();
-                if (film is not null && (film.FirstFrame is { Length: > 0 } own ? scenes[0].Pictures[0].Path != own : (string?)o["aspect"] != film.Aspect))
+                if (film is not null && (string?)o["from"] != (film.FirstFrame is { Length: > 0 } own ? own : film.Aspect) && scenes[0].Pictures[0].Path != film.FirstFrame)
                     continue;
                 var cut = scenes.Select(s => s.Most).Where(m => m <= most).DefaultIfEmpty(scenes.Min(s => s.Most)).Max();
                 scenes = scenes.Where(s => s.Most == cut).ToList();
@@ -747,6 +747,8 @@ internal static class VideoGen
                 new("whole", [new("first", still, 0)], Seconds: 10, Most: 10)], "9:16");
             List<VideoScene>? Saved(int seconds, int most, string? first = null, string aspect = "9:16") => SavedScenes(Path.Combine(plans, "one-pass"), "a hill", seconds, most, new("a hill", "", first, seconds, 24, 1, aspect, 1.0));
             Check(Saved(10, 20) is [{ Prompt: "whole" }] && Saved(10, 10) is [{ Prompt: "whole" }] && Saved(10, 9)?.Count == 2 && Saved(10, 5)?.Count == 2, "scenes: the cut the card needs at the Quality picked now");
+            SaveStoryboard(Path.Combine(plans, "own"), "a hill", 10, [new(10, "one")], [new("whole", [new("first", still, 0)], Seconds: 10, Most: 8)], @"C:\mine\first.png");
+            Check(SavedScenes(Path.Combine(plans, "own"), "a hill", 10, 20, new("a hill", "", @"C:\mine\first.png", 10, 24, 1, "16:9", 1.0)) is not null, "a film from the user's own first frame is found by that frame, though the board keeps a copy of it");
             Check(Saved(10, 20, still) is not null && Saved(10, 20, end) is null && Saved(10, 20, null, "16:9") is null, "a film is used again only for its own first frame, or its shape");
             Check(SavedScenes(Path.Combine(plans, "one-pass"), "a hill", 10, 8) is [{ Prompt: "the scene", Seconds: 4, Pictures: [{ Name: "first", At: 0.0 }, { Name: "cast1", At: null }] },
                     { Seconds: 6, Pictures: [{ Name: "end", At: 10.0 }, { At: 6.5, Into: 0.5 }] } kept] && kept.Pictures[0].Path == end

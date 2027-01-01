@@ -5462,6 +5462,22 @@ def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any])
     return {"checks": checks}
 
 
+OWN_LOOK = "exactly as in their own picture, with the same face, hair, build and clothes"
+
+
+def storyboard_recast(request: dict[str, Any]) -> dict[str, Any]:
+    """One of the cast by the user's own picture ("recast": the plan, "who" by number, "own", and the board's "look"): the writer's words for
+    them give way to it in every picture and scene prompt, which are made again. own false: the writer's words are back."""
+    change = request["recast"]
+    plan, person = change["plan"], change["plan"]["cast"][int(change["who"]) - 1]
+    words = person.setdefault("words", person["look"])  # the writer's
+    person["look"] = OWN_LOOK if change["own"] else words
+    for part in (*plan["shots"], plan["ending"]):
+        if person["name"] in part["shown"]:
+            part["shown"][person["name"]] = person["look"]
+    return {"plan": plan, "scenes": storyboard_scenes(plan), "pictures": [scene_picture(plan, str(change.get("look") or plan["look"]), k) for k in range(len(plan["shots"]) + 1)]}
+
+
 def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
     """One shot, or the ending (the index after the last shot), changed as the user asks: its new picture prompt, camera and action, and
     the scene's and the shot's video prompts rebuilt from the plan."""
@@ -8817,7 +8833,7 @@ def _run() -> int:
     parser.add_argument("--split-video", type=Path, help="Plan a video's shots: a JSON request (worker, prompt, seconds, fps); "
                         "prints {\"shots\": [...]} as the last line and leaves the model loaded")
     parser.add_argument("--storyboard", type=Path, help="The Storyboard tab: a JSON request (worker, idea, look, seconds, "
-                        "has_picture, picture, or revise, or check); prints the plan as the last line and leaves the model loaded")
+                        "has_picture, picture, or revise, check or recast); prints the plan as the last line and leaves the model loaded")
     parser.add_argument("--only-loaded", action="store_true", help="With --api-target: fail with 'busy:' instead of loading a local model")
     args = parser.parse_args()
     if args.unload_local:
@@ -8843,7 +8859,7 @@ def _run() -> int:
         CHAT_MODE, EVENTS = True, False  # the model stays loaded: the launcher moves it off the GPU to paint
         ask = json.loads(load_text(args.storyboard))
         try:
-            made = (storyboard_check if ask.get("check") else storyboard_revise if ask.get("revise") else storyboard_write)(
+            made = storyboard_recast(ask) if ask.get("recast") else (storyboard_check if ask.get("check") else storyboard_revise if ask.get("revise") else storyboard_write)(
                 json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"), ask)
         except (WorkflowError, OSError, ValueError) as failed:
             made = {"error": str(failed)}
