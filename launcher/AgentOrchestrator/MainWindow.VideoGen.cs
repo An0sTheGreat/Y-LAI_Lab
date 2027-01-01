@@ -105,12 +105,12 @@ public partial class MainWindow
             var mp = _settings.VideoGen.Megapixels = VideoGen.ClampMegapixels(_settings.VideoGen.Megapixels);
             if (slider.Value != mp)
                 slider.Value = mp;
-            var (w, h) = VideoGen.ScaledSize(source.W, source.H, mp);
-            size.Text = $"{mp:0.00} MP · about {w}×{h}";
-            var estimate = VideoGen.EstimateVramGb(mp, seconds, fps, _settings.VideoGen.Model);
             var total = VideoTotalGb();
+            var (fits, estimate, note) = VideoGen.VramPlan(_settings.VideoGen, seconds, fps, total);
+            var (w, h) = VideoGen.ScaledSize(source.W, source.H, fits);
+            size.Text = $"{fits:0.00} MP · about {w}×{h}" + (fits < mp ? " (the most your card holds)" : "");
             var band = VideoGen.VramBand(estimate, total);
-            vram.Text = total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : "") : $"≈ {estimate:0.0} GB VRAM";
+            vram.Text = total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" + note + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : "") : $"≈ {estimate:0.0} GB VRAM";
             dot.Visibility = band.Length > 0 && !meter ? Visibility.Visible : Visibility.Collapsed;
             dot.Fill = (Brush)new BrushConverter().ConvertFromString(band switch { "red" => "#F87171", "amber" => "#F7C873", _ => "#6BCB77" })!;
             dot.Tag = band; // --video-smoke reads it
@@ -531,8 +531,7 @@ public partial class MainWindow
         aspectBox.SetResourceReference(Border.BackgroundProperty, "Field");
         aspectBox.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
         int Box(TextBox box, int fallback, int lo, int hi) => Math.Clamp(int.TryParse(box.Text.Trim(), out var v) ? v : fallback, lo, hi);
-        int Estimated(int seconds) => _settings.VideoGen.SplitShots && seconds >= 10 ? VideoGen.ShotMax : seconds; // a split video renders a shot at a time
-        var (quality, showQuality) = VideoQualityBlock("VideosQuality", () => (Estimated(Box(_vidSeconds, _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots))),
+        var (quality, showQuality) = VideoQualityBlock("VideosQuality", () => (Box(_vidSeconds, _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots)),
             Box(_vidFps, _settings.VideoGen.Fps, 1, 60), VideoSource(_vidFirst, _vidAspect.SelectedItem as string ?? VideoGen.Aspects[0])), meter: true);
         _vidQualityShow = showQuality;
         foreach (var box in new[] { _vidSeconds, _vidFps })

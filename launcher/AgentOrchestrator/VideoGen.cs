@@ -510,6 +510,23 @@ internal static class VideoGen
         ? H3VramFixedGb + H3VramPerMpFrameGb * ClampMegapixels(megapixels) * H3Frames(seconds)
         : VramFixedGb + VramPerMpFrameGb * ClampMegapixels(megapixels) * (Math.Clamp(seconds, MinSeconds, MaxSeconds) * Math.Clamp(fps, 1, 60) + 1);
 
+    // What the Quality line and the chat sheet show: how much of the video one render makes, its size and its VRAM. A film (MiniMax H3 with a
+    // planner and SplitShots on) is rendered whole or in even parts, at the most the card holds (RenderPartsAsync); any other split video of
+    // 10 s or more a shot at a time. (web/js/videos.js qualityLine is the same.)
+    public static (double Megapixels, double Gb, string Note) VramPlan(VideoGenSettings v, int seconds, int fps, double totalGb)
+    {
+        var mp = ClampMegapixels(v.Megapixels);
+        if (v is { Model: MiniMaxH3, UsePlanner: true, SplitShots: true } && seconds >= SplitNeverUnder)
+        {
+            var parts = (int)Math.Ceiling(seconds / (double)ScenePartSeconds(mp, totalGb));
+            var part = (int)Math.Ceiling(seconds / (double)parts);
+            var fits = FitMegapixels(mp, part, totalGb);
+            return (fits, EstimateVramGb(fits, part, fps, v.Model), parts > 1 ? $" · in {parts} parts" : "");
+        }
+        var shot = v.SplitShots && seconds >= 10;
+        return (mp, EstimateVramGb(mp, shot ? ShotMax : seconds, fps, v.Model), shot ? " · per shot" : "");
+    }
+
     // The estimate against the card's total: green up to 85%, amber to 100%, red over; "" with no total known.
     public static string VramBand(double estimateGb, double totalGb) =>
         totalGb <= 0 ? "" : estimateGb > totalGb ? "red" : estimateGb > totalGb * 0.85 ? "amber" : "green";
@@ -869,6 +886,10 @@ internal static class VideoGen
         Check(SceneSize(1280, 720, 0.51) == (960, 544) && SceneSize(1280, 720, 1.0) == (1344, 768) && SceneSize(720, 1280, 1.0) == (768, 1344), "scene size: sides of 32, never over the megapixels");
         Check(ScenePartSeconds(0.5, 15.92) == 20 && ScenePartSeconds(1.0, 15.92) is 12 or 13 && ScenePartSeconds(2.0, 15.92) == 8 && ScenePartSeconds(1.0, 0) == 20,
             "scene parts: a finer picture is filmed in shorter parts: " + ScenePartSeconds(1.0, 15.92));
+        var film = new VideoGenSettings { Model = MiniMaxH3, UsePlanner = true, SplitShots = true, Megapixels = 1.0 };
+        Check(VramPlan(film, 20, 24, 15.92) is { Megapixels: 1.0, Note: " · in 2 parts" } whole && VramBand(whole.Gb, 15.92) != "red", "a film's estimate: its parts " + VramPlan(film, 20, 24, 15.92));
+        film.UsePlanner = false;
+        Check(VramPlan(film, 20, 24, 15.92).Note == " · per shot", "without a planner: a shot at a time");
         Check(FitMegapixels(1.0, 20, 15.92) is >= 0.5 and <= 0.52 && FitMegapixels(1.0, 10, 15.92) == 1.0 && FitMegapixels(1.0, 20, 0) == 1.0 && FitMegapixels(0.4, 20, 15.92) == 0.4 && FitMegapixels(2, 20, 8) == MinMegapixels,
             "scene size: the picked quality, lowered to what the card holds (measured: 0.5 MP for 20 s and 1.0 for 10 s on 16 GB)");
         var claude = ClaudeCode.ReadModels("""{"type":"control_response","response":{"response":{"models":[{"value":"default","description":"Use the default"},{"value":"opus","displayName":"Opus","description":"Opus 5.5 · Best","supportedEffortLevels":["low","max"]},{"value":"haiku","displayName":"Haiku","description":""}]}}}""");

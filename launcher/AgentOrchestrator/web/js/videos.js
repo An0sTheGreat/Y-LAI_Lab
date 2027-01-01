@@ -28,15 +28,24 @@ export const formToJob = f => {
 
 // The Quality line, as the desktop's (VideoGen.ScaledSize, EstimateVramGb, VramBand): the size the aspect makes at mp (each side to 64),
 // the peak VRAM from the PC's constants (GET /api/videos' vram) and its band against the card's total (green, amber, red; '' unknown).
-// Split on and 10 s or more: the estimate is one 6 s shot's (VideoGen.ShotMax), as the desktop's. fill: the meter's share of the card.
+// As VideoGen.VramPlan: a film (vram.film: MiniMax H3 with the planner on, split on, 6 s or more) is rendered whole or in even parts, at the
+// most the card holds; any other split video of 10 s or more one 6 s shot (VideoGen.ShotMax) at a time. fill: the meter's share of the card.
 const ASPECT = { '9:16': [1080, 1920], '1:1': [1080, 1080] };
 export function qualityLine(mp, seconds, fps, aspect, vram, split = false) {
-  const [w, h] = ASPECT[aspect] || [1920, 1080], m = mpOf(mp), k = Math.sqrt(m * 1024 * 1024 / (w * h));
-  const size = `${m.toFixed(2)} MP · about ${Math.max(1, Math.round(w * k / 64)) * 64}×${Math.max(1, Math.round(h * k / 64)) * 64}`;
-  const secs = clamp(seconds, 1, maxSecondsFor(split), 10), perShot = split && secs >= 10;
-  const est = (vram?.fixedGb ?? 0) + (vram?.perMpFrameGb ?? 0) * m * ((perShot ? 6 : Math.min(secs, 20)) * clamp(fps, 1, 60, 24) + 1), total = vram?.totalGb || 0;
+  const [w, h] = ASPECT[aspect] || [1920, 1080], picked = mpOf(mp), total = vram?.totalGb || 0, rate = clamp(fps, 1, 60, 24);
+  const secs = clamp(seconds, 1, maxSecondsFor(split), 10), film = !!vram?.film && split && secs >= 6, perShot = !film && split && secs >= 10;
+  const fit = s => total > 0 ? mpOf(Math.min(picked, Math.floor((total * 0.92 - vram.fixedGb) / (vram.perMpFrameGb * (s * rate + 1)) * 100) / 100)) : picked; // VideoGen.FitMegapixels
+  let parts = 1;
+  if (film) { // VideoGen.ScenePartSeconds
+    let most = 20;
+    while (most > 0 && fit(most) < picked - 0.011) most--;
+    parts = Math.ceil(secs / Math.min(20, Math.max(8, Math.ceil(most * 1.2))));
+  }
+  const one = film ? Math.ceil(secs / parts) : perShot ? 6 : Math.min(secs, 20), m = film ? fit(one) : picked, k = Math.sqrt(m * 1024 * 1024 / (w * h));
+  const size = `${m.toFixed(2)} MP · about ${Math.max(1, Math.round(w * k / 64)) * 64}×${Math.max(1, Math.round(h * k / 64)) * 64}` + (m < picked ? ' (the most your card holds)' : '');
+  const est = (vram?.fixedGb ?? 0) + (vram?.perMpFrameGb ?? 0) * m * (one * rate + 1);
   const band = total <= 0 ? '' : est > total ? 'red' : est > total * 0.85 ? 'amber' : 'green';
-  const text = (total > 0 ? `≈ ${est.toFixed(1)} GB of ${total.toFixed(0)} GB VRAM` : `≈ ${est.toFixed(1)} GB VRAM`) + (perShot ? ' · per shot' : '')
+  const text = (total > 0 ? `≈ ${est.toFixed(1)} GB of ${total.toFixed(0)} GB VRAM` : `≈ ${est.toFixed(1)} GB VRAM`) + (perShot ? ' · per shot' : parts > 1 ? ` · in ${parts} parts` : '')
     + (band === 'red' ? ' · likely to run out of GPU memory: lower Quality or Duration' : '');
   return { size, text, band, fill: total > 0 ? Math.min(1, est / total) : 0 };
 }
@@ -127,6 +136,7 @@ if (typeof document !== 'undefined') {
   // The Quality line and its meter, the Look summary and the negative prompt's fold, from the form as it stands.
   function drawForm() {
     const v = { ...vram, ...(vram?.byModel?.[field('model').value] || {}) }; // a model's own constants (H3: always 24 fps)
+    v.film = !!v.film && isOn('#vidplan');
     const q = qualityLine(field('megapixels').value, field('seconds').value, v.fps ?? field('fps').value, field('aspect').value, v, isOn('#vidsplit'));
     $('#vidqsize').textContent = q.size;
     $('#vidqvram').textContent = q.text;

@@ -148,6 +148,18 @@ test('qualityLine: split on and 10 s or more estimates one 6 s shot; under 10 s,
   assert.ok(Math.abs(six.fill - (9 + 0.012 * 145) / 16) < 1e-9);
 });
 
+test('qualityLine: a film is estimated by its parts, at the size that fits the card', async () => {
+  const { qualityLine } = await import('../js/videos.js');
+  const vram = { fixedGb: 9, perMpFrameGb: 0.023, totalGb: 15.92, film: true };
+  const two = qualityLine('1', '20', '24', '16:9', vram, true), one = qualityLine('0.5', '20', '24', '16:9', vram, true), fine = qualityLine('2', '8', '24', '16:9', vram, true);
+  assert.match(two.text, / · in 2 parts$/);
+  assert.match(two.size, /^1\.00 MP/);
+  assert.ok(!/part|shot|run out/.test(one.text), one.text);
+  assert.match(fine.size, /^1\.\d\d MP · about .* \(the most your card holds\)$/);
+  assert.notEqual(fine.band, 'red');
+  assert.match(qualityLine('1', '20', '24', '16:9', { ...vram, film: false }, true).text, / · per shot$/);
+});
+
 test('encoderChoices marks the model\'s recommended encoder; sourceLine; negLabel counts the terms', async () => {
   const { encoderChoices, sourceLine, negLabel } = await import('../js/videos.js');
   const r = { encoders: [{ id: 'a', name: 'Gemma 4 12B (LTX 2.5)' }, { id: 'b', name: 'Gemma 4 12B uncensored (community merge)' }], recommended: { '': 'a', uncensored: 'b' },

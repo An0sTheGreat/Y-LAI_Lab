@@ -679,16 +679,15 @@ public partial class MainWindow
         };
     }
 
-    // The chat sheet's VRAM line, as the desktop chip's Quality block: a split video of 10 s or more renders one shot at a time.
+    // The chat sheet's VRAM line, as the desktop chip's Quality block.
     private object WebVideoVram(VideoGenSettings v, double mp)
     {
-        var seconds = v.SplitShots && v.Seconds >= 10 ? VideoGen.ShotMax : v.Seconds;
-        var estimate = VideoGen.EstimateVramGb(mp, seconds, v.Fps, v.Model);
         var total = VideoTotalGb();
+        var (fits, estimate, note) = VideoGen.VramPlan(v, v.Seconds, v.Fps, total);
         var band = VideoGen.VramBand(estimate, total);
         return new
         {
-            band, text = (total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" : $"≈ {estimate:0.0} GB VRAM") + (seconds != v.Seconds ? " · per shot" : "")
+            band, text = (total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" : $"≈ {estimate:0.0} GB VRAM") + note + (fits < mp ? $" · at {fits:0.00} MP, the most your card holds" : "")
                 + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : ""),
         };
     }

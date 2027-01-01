@@ -341,8 +341,7 @@ public partial class MainWindow
         var twos = new CheckBox { Content = "Anime timing (on 2s)", Tag = "ChatVideoOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
         twos.SetResourceReference(ForegroundProperty, "TextPrimary");
         twos.Click += (_, _) => { vs.OnTwos = twos.IsChecked == true; VideoSettingsEdited(); };
-        // the estimate as the tab's: a split video of 10 s or more renders one shot (at most ShotMax s) at a time
-        var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.SplitShots && vs.Seconds >= 10 ? VideoGen.ShotMax : vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
+        var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
         var duration = new Slider { Tag = "ChatVideoSeconds", Minimum = VideoGen.MinSeconds, Maximum = VideoGen.MaxSecondsFor(vs.SplitShots), TickFrequency = 1, IsSnapToTickEnabled = true,
             IsMoveToPointEnabled = true, Value = vs.Seconds, VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(duration, "Duration");
