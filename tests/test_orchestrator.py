@@ -3153,6 +3153,13 @@ class ChatTests(unittest.TestCase):
         self.assertFalse(made["saw_picture"])
         self.assertNotIn("box", made["plan"]["cast"][0])  # nothing was there to measure
 
+    def test_storyboard_keeps_the_writers_seconds_under_a_long_line(self):
+        line = "The keeper says: <d>[Japanese] ここまで来られたのは運が良かったな…だが、すべてはここで終わる。</d> Then: <d>[Japanese] させるか！アガソーン王国は渡さない！</d>"
+        plan = {**self.KEEPER, "shots": [{**s, "seconds": 5, "action": line if not k else s["action"]} for k, s in enumerate(self.KEEPER["shots"])]}
+        with self._board_writer(plan):
+            made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        self.assertEqual([s["seconds"] for s in made["shots"]], [5, 5, 5, 5])  # H3 spoke both lines in 4.6 s of a 5 s shot
+
     def test_storyboard_keeps_a_whip_inside_its_shot(self):
         whip = "They clash, the camera whipping to the sorcerer, then snapping to the warrior."
         plan = {**self.KEEPER, "shots": [{**self.KEEPER["shots"][0], "seconds": 8, "action": whip}, *({**s, "seconds": 6} for s in self.KEEPER["shots"][1:3])]}
@@ -3321,6 +3328,12 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("rubber boots", close)  # "shown" replaces the whole look
         self.assertIn("rubber boots", orchestrator.scene_picture(plan, "x", 1))
         self.assertIn("There is nobody in the picture.", orchestrator.scene_picture(plan, "x", 4))  # the ending
+        # two people in the shot, one in the picture it opens on: the other isn't painted in
+        two = {**self.KEEPER, "cast": [*self.KEEPER["cast"], {"name": "the sailor", "look": "a tall bearded man"}]}
+        two["shots"] = [*self.KEEPER["shots"][:3], {**self.KEEPER["shots"][3], "who": ["the keeper", "the sailor"]}]
+        face = orchestrator.scene_picture(orchestrator.scene_plan(json.dumps(two)), "x", 3)
+        self.assertIn("The keeper is the only person in the picture.", face)
+        self.assertNotIn("bearded", face)
 
     def test_the_same_background_sound_in_two_shots_is_no_repeated_action(self):
         wind = "A soft steady wind blows across the open snow."

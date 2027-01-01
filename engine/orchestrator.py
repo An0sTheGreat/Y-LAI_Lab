@@ -5019,12 +5019,19 @@ def fit_seconds(lengths: list[int], total: int) -> list[int]:
     return lengths
 
 
+def scene_people(plan: dict[str, Any], part: dict[str, Any]) -> list[str]:
+    """Who is in the picture of a shot or the ending: those its "shown" describes; without any, all its people. A shot's people can be
+    more than its first frame shows (a close-up of a boot, and who it runs at)."""
+    names = {c["name"] for c in plan["cast"]}
+    return [n for n in part["shown"] if n in names] or [n for n in part["in_view"] if n in names]
+
+
 def scene_picture(plan: dict[str, Any], look: str, k: int) -> str:
     """The picture prompt of shot k (from 0) as it opens, or of the ending when k is past the last shot: look's style words, the
     frame, each person in it once as this framing shows them, and that shot's own place. look's <lora:> tags are kept as they are."""
     shot = plan["shots"][k] if k < len(plan["shots"]) else plan["ending"]
     full, cap = {c["name"]: c["look"] for c in plan["cast"]}, lambda text: text[:1].upper() + text[1:]
-    who = [n for n in shot["in_view"] if n in full]
+    who = scene_people(plan, shot)
     alone = "There is nobody in the picture." if not who else f"{cap(who[0])} is the only person in the picture." if len(who) == 1 else ""
     parts = [LORA_TAG.sub("", look), shot.get("opening") or shot.get("picture") or shot.get("framing") or "", alone,
              *(f"{cap(n)}: {shot['shown'].get(n) or full[n]}" for n in who), f"Setting: {shot['place']}" if shot["place"] else ""]
@@ -5230,7 +5237,7 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
 STORYBOARD_PLAN = """You plan a SECONDS-second video that one video model renders in a single pass. START Reply with JSON only:
 {"style": "one or two sentences: the picture's art style, line work, palette and grain",
  "cast": [{"name": "short name used everywhere, like 'the keeper'", "look": "age, face, hair, build and clothes exactly as in the picture; nothing they hold", "voice": "their voice in a few words", "box": [left, top, right, bottom] as fractions of the picture, tight around the whole person}],
- "shots": [{"seconds": whole number, "who": ["names in this shot"], "camera": "the framing in 2 to 5 words", "summary": "what happens, in one sentence", "place": "the place at the instant this shot opens: what closes the background, the weather, where the light comes from then and its colour; a light that comes on later belongs in the action", "framing": "the camera setup the shot opens on and where everyone is in the frame", "action": "what happens, in order, with the camera's moves", "opening": "the frozen first instant as a still picture: the framing, each person's pose, what each hand holds or touches, where they look", "shown": {"name": "who they are first, with their age ('an elderly woman with a lined face'), then the words of their look that this framing shows, always with the collar and its colour; a close-up of a face shows no trousers or boots"}}],
+ "shots": [{"seconds": whole number, "who": ["names in this shot"], "camera": "the framing in 2 to 5 words", "summary": "what happens, in one sentence", "place": "the place at the instant this shot opens: what closes the background, the weather, where the light comes from then and its colour; a light that comes on later belongs in the action", "framing": "the camera setup the shot opens on and where everyone is in the frame", "action": "what happens, in order, with the camera's moves", "opening": "the frozen first instant as a still picture: the framing, each person's pose, what each hand holds or touches, where they look", "shown": {"the name of each person visible in \\"opening\\", nobody who comes in later": "who they are first, with their age ('an elderly woman with a lined face'), then the words of their look that this framing shows, always with the collar and its colour; a close-up of a face shows no trousers or boots"}}],
  "ending": {"who": ["names"], "camera": "as above", "place": "as above, at the last instant", "picture": "the frozen last instant as a still picture", "shown": {"name": "as above"}},
  "sound": "ambience and effects through the whole video", "music": "one continuous score and how it develops"}
 Rules:
@@ -5309,13 +5316,13 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
         raise WorkflowError("the writer gave no usable plan; try again or pick another writer")
     if len(plan["shots"]) == 1 and seconds > VIDEO_MAX_SECONDS:
         raise WorkflowError(f"the idea has no cut, and one shot can't be longer than {VIDEO_MAX_SECONDS} s: pick a shorter length or ask for a cut")
-    for shot, length in zip(plan["shots"], clip_timing(fit_seconds([s["seconds"] for s in plan["shots"]], seconds), [s["action"] for s in plan["shots"]])):
+    for shot, length in zip(plan["shots"], fit_seconds([s["seconds"] for s in plan["shots"]], seconds)):
         shot["seconds"] = length
     if not sees:  # a box of a picture nobody looked at
         plan["cast"] = [{k: v for k, v in c.items() if k != "box"} for c in plan["cast"]]
     plan["look"] = plan["look"] or LORA_TAG.sub("", made_by).strip()
-    look, names, scene = plan["look"] + "".join(LORA_TAG.findall(made_by)), {c["name"] for c in plan["cast"]}, storyboard_scene(plan)
-    refers = lambda part: bool(names & set(part["in_view"]))
+    look, scene = plan["look"] + "".join(LORA_TAG.findall(made_by)), storyboard_scene(plan)
+    refers = lambda part: bool(scene_people(plan, part))
     spoken = lambda action: re.sub(r"<d>\s*(?:\[[^\]]*\])?\s*(.*?)\s*</d>", r'"\1"', action)
     shots = [{**made, "cut": k > 0, "camera": s["camera"], "action": s["action"], "summary": s["summary"], "refer": refers(s), "still_at": 0.0,
               "picture": "" if own and not k else scene_picture(plan, look, k)} for k, (s, made) in enumerate(zip(plan["shots"], storyboard_shots(plan)))]
@@ -5352,7 +5359,7 @@ def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]
     look = str(change.get("look") or "").strip() or plan["look"]
     plan["look"] = LORA_TAG.sub("", look).strip()
     return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scene": storyboard_scene(plan),
-            "refer": bool({c["name"] for c in plan["cast"]} & set(part["in_view"])), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
+            "refer": bool(scene_people(plan, part)), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
 
 
 SUGGEST_PROMPT = ("Write the message the user is most likely to send next: a few words to one sentence, in the user's own voice "
