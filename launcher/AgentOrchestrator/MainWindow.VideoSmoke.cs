@@ -400,6 +400,28 @@ public partial class MainWindow
             if (Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length != 0)
                 return Fail("the working shots folder is renamed, not left");
 
+            // a storyboard in two renders: each with its own pictures and prompt, one size and one seed, joined at the cut with nothing overlapped
+            _settings.VideoGen.Model = VideoGen.MiniMaxH3;
+            joins.Clear();
+            before = fake.Prompts.Count;
+            uploadsBefore = fake.Uploads.Count;
+            var painted = Path.Combine(VideoGen.VideosFolder, "..", "part.png");
+            using (var file = File.Create(painted))
+            {
+                var png = new System.Windows.Media.Imaging.PngBitmapEncoder { Frames = { System.Windows.Media.Imaging.BitmapFrame.Create(new System.Windows.Media.Imaging.WriteableBitmap(1280, 720, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null)) } };
+                png.Save(file);
+            }
+            VideoScene Part(string prompt, int seconds) => new(prompt, [new("first", painted, 0), new("shot2", painted, 4)], Seconds: seconds);
+            var inParts = await EnqueueVideo(new VideoJob("parts", "", painted, 14, 24, 21, "16:9", 0.5, VideoGen.MiniMaxH3, Parts: [Part("part one", 8), Part("part two", 6)]), false);
+            await Idle();
+            posted = fake.Prompts.Skip(before).ToList();
+            side = JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(inParts, ".json")))!;
+            if (posted.Count != 2 || !posted[0].ToJsonString().Contains("part one") || !posted[1].ToJsonString().Contains("part two") || fake.Uploads.Count - uploadsBefore < 4
+                || joins.Count != 1 || joins[0].Shots.Count != 2 || !File.Exists(inParts) || (int?)side["seconds"] != 14 || (long?)side["seed"] != 21
+                || Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length != 0)
+                return Fail($"a storyboard in parts: {posted.Count} prompts, {fake.Uploads.Count - uploadsBefore} uploads, {joins.Count} joins, " + side.ToJsonString());
+            _settings.VideoGen.Model = "";
+
             // shots cancel: Cancel while shot 2 renders: the job is cancelled, shot 1 stays, the GPU comes back
             var restored = restores();
             before = fake.Prompts.Count;
