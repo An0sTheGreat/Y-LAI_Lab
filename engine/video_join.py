@@ -1,6 +1,8 @@
 """Joins a video's shots into one MP4 (the launcher's Video Generation shots, MainWindow.VideoShots.cs).
 
 Usage: <python with PyAV> video_join.py [--twos] [--overlap N] <out.mp4> <fps> <shot1.mp4> [<shot2.mp4> ...]
+       <python with PyAV> video_join.py --level <out.mp4> <in.mp4>   (a quiet video's sound brought up, its picture copied as it is; no
+       out.mp4 when the sound is loud enough)
 
 Each shot after the first starts on the previous shot's last frame, so its first video frame and the matching 1/fps s of
 its sound are dropped. The sound crossfades for 40 ms at each join. --overlap N: each later shot opens by re-rendering the
@@ -18,6 +20,7 @@ import av
 import numpy as np
 
 CROSSFADE_S = 0.040
+LOUDNESS_DB, GAIN_DB = -20.0, 24.0  # a finished video's loudness (the mean of its parts with sound), and the most it is raised
 
 
 def _sound(path: str, rate: int, frames: int, fps: int) -> np.ndarray:
@@ -41,6 +44,54 @@ def _rate(shots: list[str]) -> int | None:
             if f.streams.audio:
                 return f.streams.audio[0].rate or 48000
     return None
+
+
+def leveled(pcm: np.ndarray, rate: int, target: float = LOUDNESS_DB) -> np.ndarray | None:
+    """Sound (2, n) raised to the target loudness, measured where there is sound (blocks within 30 dB of the loudest); peaks over -3 dB
+    bend under full scale. None when it is silent or within 1.5 dB of the target or louder."""
+    block = max(1, rate * 4 // 10)
+    power = np.array([float(np.mean(pcm[:, i:i + block] ** 2)) for i in range(0, pcm.shape[1], block)])
+    if not power.size or power.max() < 1e-9:
+        return None
+    gain = min(target - 10 * np.log10(power[power > power.max() / 1000].mean()), GAIN_DB)
+    if gain < 1.5:
+        return None
+    loud, knee = pcm * np.float32(10 ** (gain / 20)), np.float32(0.7)
+    over = np.abs(loud) > knee
+    loud[over] = np.sign(loud[over]) * (knee + (1 - knee) * np.tanh((np.abs(loud[over]) - knee) / (1 - knee)))
+    return loud
+
+
+def _put_sound(target, audio, sound: np.ndarray, rate: int) -> None:
+    """The sound encoded into the open file's audio stream."""
+    step = audio.codec_context.frame_size or 1024
+    for start in range(0, sound.shape[1], step):
+        chunk = av.AudioFrame.from_ndarray(np.ascontiguousarray(sound[:, start:start + step]), format="fltp", layout="stereo")
+        chunk.sample_rate, chunk.pts, chunk.time_base = rate, start, Fraction(1, rate)
+        for packet in audio.encode(chunk):
+            target.mux(packet)
+    for packet in audio.encode():
+        target.mux(packet)
+
+
+def level(src: str, out: str, target: float = LOUDNESS_DB) -> None:
+    """src with its sound at the target loudness as out, every video packet copied; nothing is written when the sound is fine."""
+    rate = _rate([src])
+    if not rate:
+        return
+    with av.open(src) as f:
+        frames, fps = f.streams.video[0].frames or sum(1 for p in f.demux(video=0) if p.size), float(f.streams.video[0].average_rate or 24)
+    sound = leveled(_sound(src, rate, frames, fps), rate, target)
+    if sound is None:
+        return
+    with av.open(src) as f, av.open(out, "w") as made:
+        video = made.add_stream_from_template(f.streams.video[0])
+        audio = made.add_stream("aac", rate=rate, layout="stereo")
+        for packet in f.demux(video=0):
+            if packet.dts is not None:
+                packet.stream = video
+                made.mux(packet)
+        _put_sound(made, audio, sound, rate)
 
 
 def join(out: str, fps: int, shots: list[str], twos: bool = False, overlap: int | list[int] = 1) -> None:
@@ -89,19 +140,15 @@ def join(out: str, fps: int, shots: list[str], twos: bool = False, overlap: int 
         for packet in video.encode():
             target.mux(packet)
         if audio:
-            step = audio.codec_context.frame_size or 1024
-            for start in range(0, sound.shape[1], step):
-                chunk = av.AudioFrame.from_ndarray(np.ascontiguousarray(sound[:, start:start + step]), format="fltp", layout="stereo")
-                chunk.sample_rate, chunk.pts, chunk.time_base = rate, start, Fraction(1, rate)
-                for packet in audio.encode(chunk):
-                    target.mux(packet)
-            for packet in audio.encode():
-                target.mux(packet)
+            _put_sound(target, audio, sound, rate)
 
 
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args[:1] == ["--level"]:
+            level(args[2], args[1])
+            sys.exit(0)
         twos = args[:1] == ["--twos"]
         args = args[1:] if twos else args
         overlap = [int(x) for x in args[1].split(",")] if args[:1] == ["--overlap"] and "," in args[1] else int(args[1]) if args[:1] == ["--overlap"] else 1

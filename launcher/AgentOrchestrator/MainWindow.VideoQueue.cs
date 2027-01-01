@@ -394,6 +394,7 @@ public partial class MainWindow
                             if (next.OutFolder is null && _settings.VideoGen.OnTwos) // this PC's video: another PC's job keeps its own timing
                                 await RetimeOnTwosAsync(mp4, job.Fps, one.Token);
                         }
+                        await LevelSoundAsync(mp4, one.Token);
                         if (next.OutFolder is null && _settings.VideoGen.Upscale) // this PC's video, one shot or joined
                             await UpscaleVideoAsync(mp4, one.Token);
                     }

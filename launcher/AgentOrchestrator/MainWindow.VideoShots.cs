@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace AgentOrchestrator;
 
-// Video shots (Video Generation's "Split long videos into shots"): a job's shots render one after another on the run's ComfyUI,
+// Video shots (Video Generation's "Direct longer videos"): a job's shots render one after another on the run's ComfyUI,
 // each starting from the last frame of the one before, with one seed; engine\video_join.py (run with the video engine's own
 // Python, which has PyAV) joins them into one video. The joined video is saved as a one-shot video is; its shots and their
 // prompts go in a "<video>-shots" folder beside it. A Cancel or a failed join leaves the shots in their working folder.
@@ -20,7 +20,7 @@ public partial class MainWindow
     private int _plans; // jobs waiting to plan or planning
     internal string? VideoError; // the last video's failure, for the web app's red card: until it is closed (POST /api/videos/dismiss) or a video starts
 
-    // The tab's and the web app's videos: with "Split long videos into shots" on, a video of SplitNeverUnder s or more rendered on this
+    // The tab's and the web app's videos: with "Direct longer videos" on, a video of SplitNeverUnder s or more rendered on this
     // PC is planned first (the chat worker's model, engine --split-video), after any video holding the GPU hands it back; a plan of
     // one shot renders the prompt whole, at most MaxSeconds, and a failed plan fails the video (one long shot crashed H3). Chats plan in
     // the engine (orchestrator.video_gen_extras).
@@ -49,14 +49,27 @@ public partial class MainWindow
             Log("Shots: the rewritten prompt reused from an earlier video with this prompt (Plan the shots again is off)");
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = sent }, forChat);
         }
-        if (split && h3 && H3ReferenceReady(job.FirstFrame is { Length: > 0 } ff ? ff : null)) // the Storyboard tab's plan for this prompt, even when planning again
+        if (split && h3 && H3ReferenceInstalled()) // the Storyboard tab's plan for this prompt, even when planning again; without one it is directed as a film
         {
-            if (job.Seconds <= VideoGen.MaxSeconds && VideoGen.SavedScene(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds) is { } scene)
+            var boards = VideoGen.StoryboardsFolder;
+            if (job.FirstFrame is not { Length: > 0 } || VideoGen.SavedPlan(boards, job.Prompt, job.Seconds, VideoGen.BoardShotMin, least: 1) is null)
+                if (FilmRefusal() is { } refused)
+                    Log($"Shots: not directed as a film: {refused}");
+                else
+                {
+                    boards = VideoGen.FilmsFolder;
+                    if (replan || VideoGen.SavedScene(boards, job.Prompt, job.Seconds) is null)
+                    {
+                        using var filming = CancellationTokenSource.CreateLinkedTokenSource(ct, _planCts.Token);
+                        job = await FilmAsync(job, filming.Token);
+                    }
+                }
+            if (job.Seconds <= VideoGen.MaxSeconds && VideoGen.SavedScene(boards, job.Prompt, job.Seconds) is { } scene)
             {
                 Log($"Shots: the Storyboard of this prompt in one render, with {scene.Pictures.Count} pictures");
-                return await EnqueueVideo(job with { Scene = scene, Sent = VideoGen.ScenePrompt(scene) }, forChat);
+                return await EnqueueVideo(job with { Scene = scene, Sent = VideoGen.ScenePrompt(scene), FirstFrame = scene.Pictures[0].Path }, forChat);
             }
-            if (VideoGen.SavedPlan(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds, VideoGen.BoardShotMin) is { } board)
+            if (job.FirstFrame is { Length: > 0 } && VideoGen.SavedPlan(boards, job.Prompt, job.Seconds, VideoGen.BoardShotMin) is { } board)
             {
                 Log($"Shots: the Storyboard of this prompt shot by shot ({(job.Seconds > VideoGen.MaxSeconds ? $"over {VideoGen.MaxSeconds} s" : "one of its pictures is gone, or it is from an older version")}): "
                     + $"{board.Count} shots, {board.Count(x => x.Picture is not null)} stills");
@@ -128,7 +141,9 @@ public partial class MainWindow
     private List<RoleCard> ShotPlanners() => [.. _cards.Where(k => !k.Hidden && (k.IsCustom ? k.SetupProblem is null : true)).OrderBy(k => k.Role != "planner")];
 
     // H3's reference build on disk and a first frame for it: every shot of a split video shows the first frame as the character reference.
-    private bool H3ReferenceReady(string? frame) => _settings.VideoGen.Model == VideoGen.MiniMaxH3 && frame is not null && CurrentVideoEngine() is { } engine
+    private bool H3ReferenceReady(string? frame) => frame is not null && H3ReferenceInstalled();
+
+    private bool H3ReferenceInstalled() => _settings.VideoGen.Model == VideoGen.MiniMaxH3 && CurrentVideoEngine() is { } engine
         && !VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), VideoGen.MiniMaxH3, _settings.VideoGen.TextEncoder, shots: true).Intersect(VideoGen.H3RefModels).Any();
 
     // engine --split-video {worker, prompt, seconds, fps, h3, split} in the folder chat turns use; its last line is {"shots": [...]}. h3:
@@ -391,10 +406,34 @@ public partial class MainWindow
             await fake(output, fps, shots, twos, ct);
             return;
         }
+        await RunJoinScriptAsync([.. twos ? ["--twos"] : Array.Empty<string>(), .. overlaps is { } o && o.Any(x => x != 1) ? ["--overlap", string.Join(",", o)] : Array.Empty<string>(), output, fps.ToString(), .. shots], ct);
+    }
+
+    // A quiet video's sound brought to a normal level, in place, its picture untouched; a failure keeps the video as rendered.
+    private async Task LevelSoundAsync(string mp4, CancellationToken ct)
+    {
+        if (_videoJoinForSmoke is not null || _videoRunnerForSmoke is not null)
+            return; // a smoke test's video is no video
+        var temp = Path.ChangeExtension(mp4, ".level.mp4");
+        try
+        {
+            await RunJoinScriptAsync(["--level", temp, mp4], ct);
+            if (File.Exists(temp)) // none: it was loud enough
+                File.Move(temp, mp4, overwrite: true);
+        }
+        catch (Exception x) when (x is not OperationCanceledException) { Log("Video: the sound couldn't be brought to level, keeping it as rendered: " + x.Message); }
+        finally
+        {
+            try { File.Delete(temp); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private async Task RunJoinScriptAsync(string[] args, CancellationToken ct)
+    {
         var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
         var script = LauncherLogic.EngineFile(LauncherLogic.FindWorkflowRoot() ?? throw new ComfyException("The app's engine folder wasn't found."), "video_join.py");
         var psi = new ProcessStartInfo(engine.Python) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
-        foreach (var a in new[] { script }.Concat(twos ? ["--twos"] : []).Concat(overlaps is { } o && o.Any(x => x != 1) ? ["--overlap", string.Join(",", o)] : []).Concat([output, fps.ToString()]).Concat(shots))
+        foreach (var a in args.Prepend(script))
             psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new ComfyException("Couldn't start the video engine's Python.");
         var error = p.StandardError.ReadToEndAsync(CancellationToken.None);

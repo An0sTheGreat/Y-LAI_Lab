@@ -395,8 +395,8 @@
                     <p class="secthead inline">Options</p>
                     <div class="rowline"><div><b>Use the shot planner</b><small>Off: the prompt goes to the model as typed, as one clip, with no shots.</small></div>
                       <button type="button" class="switch" id="vidplan" data-switch aria-label="Use the shot planner"></button></div>
-                    <div class="rowline" id="vidsplitrow"><div><b>Split long videos into shots</b><small>10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.</small></div>
-                      <button type="button" class="switch" id="vidsplit" data-switch aria-label="Split long videos into shots"></button></div>
+                    <div class="rowline" id="vidsplitrow"><div><b>Direct longer videos</b><small>6 s or more. MiniMax H3: writes the story, paints and checks each shot, films it in one pass. LTX: 3–6 s shots, joined.</small></div>
+                      <button type="button" class="switch" id="vidsplit" data-switch aria-label="Direct longer videos"></button></div>
                     <label class="field" id="vidplannerrow"><span>Shot planner</span><select name="planner" aria-label="Shot planner"></select></label>
                     <div class="rowline" id="vidreplanrow"><div><b>Plan the shots again</b><small>Off: the same prompt and duration reuse the last video's shots; only the seed changes.</small></div>
                       <button type="button" class="switch" id="vidreplan" data-switch aria-label="Plan the shots again"></button></div>
@@ -905,7 +905,7 @@
         <div class="chips" data-manual><button class="chip" id="cimglock"><svg class="ic sm"><use href="#i-lock"/></svg> Lock to the ratio</button><small class="muted" id="imgsize"></small></div>
         <div id="cvidrow" hidden><p class="secthead">VIDEO GEN</p>
           <div class="rowline"><div><b>Chats can make videos</b><small>generate_video</small></div><button class="switch" id="cvidchats" aria-label="Chats can make videos"></button></div>
-          <div class="rowline"><div><b>Split long videos into shots</b><small>3–6 s shots, chained and joined. Up to 30 s.</small></div><button class="switch" id="cvidsplit" aria-label="Split long videos into shots"></button></div>
+          <div class="rowline"><div><b>Direct longer videos</b><small>6 s or more. MiniMax H3: writes the story, paints and checks each shot, films it in one pass. LTX: 3–6 s shots, joined.</small></div><button class="switch" id="cvidsplit" aria-label="Direct longer videos"></button></div>
           <div class="rowline"><div><b>Anime timing (on 2s)</b><small>Every other frame held for two</small></div><button class="switch" id="cvidtwos" aria-label="Anime timing (on 2s)"></button></div>
           <div class="fields">
             <label class="span">Model<select id="cvidmodel"></select></label>

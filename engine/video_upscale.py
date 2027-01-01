@@ -15,9 +15,8 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
-import numpy as np
 
-from video_join import _sound
+from video_join import _put_sound, _sound
 
 MODEL = "realesr-animevideov3"
 
@@ -72,15 +71,7 @@ def upscale(exe: str, src: str, out: str, short: int = 1080, run=subprocess.run)
             for packet in video.encode():
                 target.mux(packet)
             if audio:
-                sound = _sound(src, rate, count, float(fps))
-                step = audio.codec_context.frame_size or 1024
-                for start in range(0, sound.shape[1], step):
-                    chunk = av.AudioFrame.from_ndarray(np.ascontiguousarray(sound[:, start:start + step]), format="fltp", layout="stereo")
-                    chunk.sample_rate, chunk.pts, chunk.time_base = rate, start, Fraction(1, rate)
-                    for packet in audio.encode(chunk):
-                        target.mux(packet)
-                for packet in audio.encode():
-                    target.mux(packet)
+                _put_sound(target, audio, _sound(src, rate, count, float(fps)), rate)
 
 
 if __name__ == "__main__":

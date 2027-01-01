@@ -35,7 +35,7 @@ public sealed class VideoGenSettings
     public string Mode { get; set; } = "fast";
     public double FrameStrength { get; set; } = VideoGen.FastStrength;
     public int Compression { get; set; } = VideoGen.FastCompression;
-    // Split long videos into shots (MainWindow.VideoShots.cs): off, every video renders as one shot of at most VideoGen.MaxSeconds.
+    // Direct longer videos (MainWindow.VideoShots.cs): off, every video renders as one shot of at most VideoGen.MaxSeconds.
     public bool SplitShots { get; set; }
     // Anime timing on 2s: every other frame of the final video held for two (12 drawings a second at 24 fps), the sound unchanged.
     public bool OnTwos { get; set; }
@@ -182,6 +182,7 @@ internal static class VideoGen
     public static readonly string[] Aspects = ["16:9", "9:16", "1:1"];
     internal static string? VideosFolderOverride; // --video-smoke: a temp folder of its own
     public static string VideosFolder => VideosFolderOverride ?? Path.Combine(AppSettings.DataRoot, "videos");
+    public static string FilmsFolder => Path.Combine(StoryboardsFolder, "films"); // the storyboards Generate made by itself (MainWindow.Film.cs)
     public static string StoryboardsFolder => Path.Combine(VideosFolder, "storyboards"); // the chat's storyboards (SaveStoryboard)
 
     // A shot list as saved beside a video (shots.json): seconds, prompt, cut, and a storyboard still's path when it has one.

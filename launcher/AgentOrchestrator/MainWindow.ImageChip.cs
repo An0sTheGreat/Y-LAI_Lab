@@ -289,7 +289,7 @@ public partial class MainWindow
             VideoSettingsEdited(); // the tab shows it, and its checklist
             RefreshExtras(); // ready or not with this model's files
         };
-        // the Video tab's Options as switches: Split long videos into shots, Anime timing
+        // the Video tab's Options as switches: Direct longer videos, Anime timing
         ToggleButton Switch(string tag, string name, bool on, Action<bool> set)
         {
             var s = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = tag, IsChecked = on, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -300,14 +300,14 @@ public partial class MainWindow
         }
         DockPanel SwitchRow(ToggleButton s, string name) =>
             new() { Margin = new Thickness(0, 8, 0, 0), Children = { s, new TextBlock { Text = name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } };
-        var split = Switch("ChatVideoSplit", "Split long videos into shots", vs.SplitShots, on =>
+        var split = Switch("ChatVideoSplit", "Direct longer videos", vs.SplitShots, on =>
         {
             vs.SplitShots = on;
             vs.Seconds = Math.Min(vs.Seconds, VideoGen.MaxSecondsFor(on)); // off: Duration back to at most 20 s
             VideoSettingsEdited();
             RefreshExtras();
         });
-        split.ToolTip = "Videos of 10 s or more, or with more than 3 beats, render as 3 to 6 s shots chained and joined. Up to 30 s.";
+        split.ToolTip = "Videos of 6 s or more. MiniMax H3: the planner writes the story from your prompt, a picture is painted and checked for each shot, and the film renders in one pass (up to 20 s; longer ones shot by shot). LTX: shots of 3 to 6 s, joined. Up to 30 s.";
         var onTwos = Switch("ChatVideoTwos", "Anime timing (on 2s)", vs.OnTwos, on => { vs.OnTwos = on; VideoSettingsEdited(); });
         onTwos.ToolTip = "Every other frame held for two: 12 drawings a second. Sound unchanged.";
         // Fast or Quality: as the tab's Look (its knobs set to the mode's defaults; H3's steps)
@@ -378,7 +378,7 @@ public partial class MainWindow
             {
                 Head("Video", 0),
                 new DockPanel { Children = { chats, new TextBlock { Text = "Chats can make videos", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } },
-                SwitchRow(split, "Split long videos into shots"),
+                SwitchRow(split, "Direct longer videos"),
                 SwitchRow(onTwos, "Anime timing (on 2s)"),
                 new TextBlock { Text = "Model", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
                 model,

@@ -652,7 +652,7 @@ public partial class MainWindow
             return row;
         }
         _vidSplit = new CheckBox { Tag = "VideosSplitShots", IsChecked = vs.SplitShots,
-            ToolTip = "Videos of 10 s or more, or with more than 3 beats, render as 3 to 6 s shots chained from each other and joined into one video. Up to 30 s." };
+            ToolTip = "Videos of 6 s or more. MiniMax H3: the planner writes the story from your prompt, a picture is painted and checked for each shot, and the film renders in one pass (up to 20 s; longer ones shot by shot). LTX: shots of 3 to 6 s, joined. Up to 30 s." };
         _vidSplit.Click += (_, _) =>
         {
             vs.SplitShots = _vidSplit.IsChecked == true;
@@ -727,7 +727,7 @@ public partial class MainWindow
         ShowEfforts();
         var optionsSection = Section(new StackPanel { Children = { Head("Options", 8),
             Option(_vidPlan, "Use the shot planner", "Off: the prompt goes to the model as typed, as one clip, with no shots.", 0),
-            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0) },
+            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidSplit, "Direct longer videos", "6 s or more. MiniMax H3: writes the story, paints and checks each shot, films it in one pass. LTX: 3–6 s shots, joined.", 0) },
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Row("Shot planner", _vidPlanner) },
             _vidEffortRow,
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidReplan, "Plan the shots again", "Off: the same prompt and duration reuse the last video's shots; only the seed changes.", 0) }, upscaleRow, twosLine } });

@@ -4961,6 +4961,16 @@ def h3_clip(text: str, seconds: int, mode: str) -> str:
 SCENE_SHOT_MIN, SCENE_SHOT_MAX = 2, 10  # seconds, a shot inside a storyboard's one render
 
 
+def picture_box(box: Any) -> list[float] | None:
+    """A model's box around somebody in a picture, [left, top, right, bottom], as fractions of it (some models answer in thousandths);
+    None when it isn't one."""
+    if not (isinstance(box, list) and len(box) == 4 and all(type(v) in (int, float) for v in box)):
+        return None
+    if max(box) > 1.5:
+        box = [v / 1000 for v in box]
+    return box if 0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1 else None
+
+
 def scene_plan(text: str) -> dict[str, Any]:
     """A storyboard writer's reply (STORYBOARD_PLAN's format) as the plan the app keeps, under the shot planner's keys (look, cast,
     in_view), so h3_shots reads it too. {} without a shot that has an action. A cast member's box stays only when it is one: four
@@ -4971,9 +4981,8 @@ def scene_plan(text: str) -> dict[str, Any]:
     cast = []
     for c in listed(made, "cast"):
         if isinstance(c, dict) and said(c, "name") and said(c, "look"):
-            box = c.get("box")
-            whole = isinstance(box, list) and len(box) == 4 and all(type(v) in (int, float) for v in box) and 0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1
-            cast.append({"name": said(c, "name"), "look": said(c, "look"), "voice": said(c, "voice")} | ({"box": box} if whole else {}))
+            box = picture_box(c.get("box"))
+            cast.append({"name": said(c, "name"), "look": said(c, "look"), "voice": said(c, "voice")} | ({"box": box} if box else {}))
     names = {c["name"].lower(): c["name"] for c in cast}
     called = lambda n: names.get(str(n).strip().lower(), str(n).strip())
 
@@ -5024,6 +5033,13 @@ def scene_people(plan: dict[str, Any], part: dict[str, Any]) -> list[str]:
     more than its first frame shows (a close-up of a boot, and who it runs at)."""
     names = {c["name"] for c in plan["cast"]}
     return [n for n in part["shown"] if n in names] or [n for n in part["in_view"] if n in names]
+
+
+def scene_reference(plan: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    """Who of the first frame a picture is painted from: "refer", somebody of the cast is in it; "alone", the only one, by number (1 is the
+    first of the cast), so their own part of the first frame is enough: shown the whole of it, the painter mixes two people's clothes."""
+    who = scene_people(plan, part)
+    return {"refer": bool(who), "alone": [c["name"] for c in plan["cast"]].index(who[0]) + 1 if len(who) == 1 else 0}
 
 
 def scene_picture(plan: dict[str, Any], look: str, k: int) -> str:
@@ -5241,7 +5257,9 @@ STORYBOARD_PLAN = """You plan a SECONDS-second video that one video model render
  "ending": {"who": ["names"], "camera": "as above", "place": "as above, at the last instant", "picture": "the frozen last instant as a still picture", "shown": {"name": "as above"}},
  "sound": "ambience and effects through the whole video", "music": "one continuous score and how it develops"}
 Rules:
-- A new shot only where the idea cuts. A follow, whip, swing or pull-back stays inside its shot. Keep every beat, camera direction and spoken line of the idea, in order, and add none.
+- When the idea says what happens step by step, keep every beat, camera direction and spoken line of it, in order, and add none. A new shot only where it cuts.
+- When it is only a premise, direct it: one small story that fits in SECONDS seconds, told by what people do. Somebody wants something, something turns, and the last image answers the first. About one shot for every 5 seconds, each of another size (wide, medium, close) and from another side, with one clear action and one camera move that has a reason, cut on a movement or a look. People keep their side of the frame from shot to shot. At most one short spoken line, only where it makes the story stronger. Pick what films well: one or two people, large movements that read at once, weather, fire, water, cloth and light that move; no crowds, no writing, screens or mirrors, no small work with the fingers.
+- A follow, whip, swing or pull-back stays inside its shot.
 - Shots are 2 to 10 seconds, give each the time its beats need, and add up to exactly SECONDS. An idea with no cut is one shot of the whole length.
 - The first shot starts exactly as the picture stands. Never ask for something the picture already shows, and say first how people get from that pose into the action.
 - Name each camera move with its amplitude (small, large) and speed (slow, medium, fast). Actions run on from each other: nobody holds a pose and waits.
@@ -5251,7 +5269,17 @@ Rules:
 - Keep the place and its light the same between shots unless the idea goes somewhere else; then carry over the weather, the time of day and the palette."""
 STORYBOARD_SEEN = "You are shown the picture the video starts on, and the user's idea."
 STORYBOARD_UNSEEN = ("The video starts on the user's picture, which you can't see: go by the original prompt and the idea, and leave out \"box\".")
-STORYBOARD_NO_PICTURE = ("There is no picture yet: the first shot's \"opening\" is painted and the video starts on it. Leave out \"box\".")
+STORYBOARD_NO_PICTURE = ("There is no picture yet: the first shot's \"opening\" is painted and the video starts on it. Show in it the whole of everybody "
+                         "the video keeps coming back to, face to the camera or nearly: later pictures of them are painted from it. Choose the style that suits the "
+                         "story when the idea names none: the medium, the line or the lens, the light and the palette. Leave out \"box\".")
+# A look at each painted picture before the render: a fault in a picture is a fault in the whole shot that starts on it
+STORYBOARD_CHECK = """You check a painted picture before a video model brings it to life. You get PAINTED, what it must show, and, when there is one, FIRST: the picture that says how the people look. Reply with JSON only:
+{"seen": "what PAINTED shows, in two sentences: how close the camera is, who is there, each person's pose, what each hand holds, the light",
+ "faults": [{"what": "one fault", "serious": true or false}],
+ "fix": "when a fault is serious: one or two sentences to add to its description so it is painted right; say what must be there, never what must not"BOXES}
+Serious: a person too many or missing; somebody with another face, age, hair or clothes than in FIRST, or wearing what belongs to somebody else; a thing the shot is about that is missing, in the wrong hand or held by nobody; a third arm, a missing hand, a body or a blade bent or passing through something it shouldn't; a distance from the camera that is clearly another one (a whole body where a close-up is asked for); a lamp or fire that is lit but must be out, or the other way round; letters, a border or several panels in the picture.
+Not serious: a slightly different pose, angle, background or weather, a detail of cloth, anything you aren't sure of. A good picture has no faults: say so with an empty list."""
+STORYBOARD_BOXES = (",\n \"boxes\": {\"each person's name\": [left, top, right, bottom] as fractions of PAINTED, tight around the whole person}")
 STORYBOARD_CHANGE = ("You change one part of a planned video as the user asks. You get the people in it, the part as JSON and the change. Reply with "
                      "that JSON only, the same keys, changed as asked and otherwise in the same words. \"opening\" and \"picture\" are frozen still "
                      "pictures: the shot size first, then each person's pose, what each hand holds and where they look, with no movement, sound or "
@@ -5322,14 +5350,40 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
         plan["cast"] = [{k: v for k, v in c.items() if k != "box"} for c in plan["cast"]]
     plan["look"] = plan["look"] or LORA_TAG.sub("", made_by).strip()
     look, scene = plan["look"] + "".join(LORA_TAG.findall(made_by)), storyboard_scene(plan)
-    refers = lambda part: bool(scene_people(plan, part))
     spoken = lambda action: re.sub(r"<d>\s*(?:\[[^\]]*\])?\s*(.*?)\s*</d>", r'"\1"', action)
-    shots = [{**made, "cut": k > 0, "camera": s["camera"], "action": s["action"], "summary": s["summary"], "refer": refers(s), "still_at": 0.0,
+    shots = [{**made, "cut": k > 0, "camera": s["camera"], "action": s["action"], "summary": s["summary"], **scene_reference(plan, s), "still_at": 0.0,
               "picture": "" if own and not k else scene_picture(plan, look, k)} for k, (s, made) in enumerate(zip(plan["shots"], storyboard_shots(plan)))]
     ending = plan["ending"]
     return {"look": look, "plan": plan, "scene": scene, "saw_picture": sees, "shots": shots,
             "video_prompt": "\n".join(f"Shot {k} ({s['seconds']} s), {s['framing'].rstrip('.')}: {spoken(s['action'])}" for k, s in enumerate(plan["shots"], 1)),
-            **({"ending": {"camera": ending["camera"], "refer": refers(ending), "picture": scene_picture(plan, look, len(shots))}} if scene and ending["picture"] else {})}
+            **({"ending": {"camera": ending["camera"], **scene_reference(plan, ending), "picture": scene_picture(plan, look, len(shots))}} if scene and ending["picture"] else {})}
+
+
+def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
+    """Each painted picture of a storyboard ("check": its plan, "first": shot 1's picture, "pictures": an index and a data URL each) read by
+    the writer's model against what it must show: its serious faults and the words that should mend them. A painted first picture also
+    gives the people their boxes, so the plan and the scene come back with them. "blind": why nothing was looked at."""
+    asked = request["check"]
+    plan, first = asked["plan"], str(asked.get("first") or "")
+    if blind := vision_problem(config, role):
+        return {"checks": [], "blind": blind}
+    ask, checks, made = storyboard_model(config, role), [], {}
+    show = lambda name, url: [{"type": "text", "text": f"{name}:"}, {"type": "image_url", "image_url": {"url": url}}]
+    for picture in asked["pictures"]:
+        k = int(picture["index"])
+        print(f"Storyboard: checking {'the ending' if k == len(plan['shots']) else f'shot {k + 1}'}", flush=True)
+        boxes = not k and bool(plan["cast"])
+        said = plan_json(ask(STORYBOARD_CHECK.replace("BOXES", STORYBOARD_BOXES if boxes else ""),
+                             [*(show("FIRST", first) if k and first and scene_people(plan, plan["shots"][k] if k < len(plan["shots"]) else plan["ending"]) else []),
+                              *show("PAINTED", picture["picture"]), {"type": "text", "text": f"PAINTED must show: {scene_picture(plan, '', k)}"}]))
+        faults = said.get("faults") if isinstance(said.get("faults"), list) else []
+        faults = [str(f.get("what") or "").strip() for f in faults if isinstance(f, dict) and f.get("serious") is True]
+        checks.append({"index": k, "seen": str(said.get("seen") or ""), "faults": [f for f in faults if f], "fix": str(said.get("fix") or "").strip() if faults else ""})
+        if boxes and isinstance(said.get("boxes"), dict):
+            found = {str(n).strip().lower(): picture_box(b) for n, b in said["boxes"].items()}
+            plan["cast"] = [{**c, **({"box": box} if (box := found.get(c["name"].lower())) else {})} for c in plan["cast"]]
+            made = {"plan": plan, "scene": storyboard_scene(plan)}
+    return {"checks": checks, **made}
 
 
 def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -5359,7 +5413,7 @@ def storyboard_revise(config: dict[str, Any], role: str, request: dict[str, Any]
     look = str(change.get("look") or "").strip() or plan["look"]
     plan["look"] = LORA_TAG.sub("", look).strip()
     return {"camera": part["camera"], "action": shot["action"], "picture": scene_picture(plan, look, k), "plan": plan, "scene": storyboard_scene(plan),
-            "refer": bool(scene_people(plan, part)), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
+            **scene_reference(plan, part), "prompt": "" if last else storyboard_shots(plan)[k]["prompt"]}
 
 
 SUGGEST_PROMPT = ("Write the message the user is most likely to send next: a few words to one sentence, in the user's own voice "
@@ -8683,7 +8737,7 @@ def _run() -> int:
     parser.add_argument("--split-video", type=Path, help="Plan a video's shots: a JSON request (worker, prompt, seconds, fps); "
                         "prints {\"shots\": [...]} as the last line and leaves the model loaded")
     parser.add_argument("--storyboard", type=Path, help="The Storyboard tab: a JSON request (worker, idea, look, seconds, "
-                        "has_picture, picture, or revise); prints the plan as the last line and leaves the model loaded")
+                        "has_picture, picture, or revise, or check); prints the plan as the last line and leaves the model loaded")
     parser.add_argument("--only-loaded", action="store_true", help="With --api-target: fail with 'busy:' instead of loading a local model")
     args = parser.parse_args()
     if args.unload_local:
@@ -8709,7 +8763,7 @@ def _run() -> int:
         CHAT_MODE, EVENTS = True, False  # the model stays loaded: the launcher moves it off the GPU to paint
         ask = json.loads(load_text(args.storyboard))
         try:
-            made = (storyboard_revise if ask.get("revise") else storyboard_write)(
+            made = (storyboard_check if ask.get("check") else storyboard_revise if ask.get("revise") else storyboard_write)(
                 json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"), ask)
         except (WorkflowError, OSError, ValueError) as failed:
             made = {"error": str(failed)}

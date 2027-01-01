@@ -56,6 +56,30 @@ class VideoJoinTests(unittest.TestCase):
         self.join = video_join.join
         self.dir = Path(tempfile.mkdtemp())
 
+    def test_level_brings_quiet_sound_up_and_leaves_the_picture(self):
+        import video_join
+        quiet = np.zeros((2, 48000), np.float32)
+        quiet[:, 24000:] = 0.01 * np.sin(2 * np.pi * 440 * np.arange(24000) / 48000)  # half silence, half a tone at -43 dB
+        loud = video_join.leveled(quiet, 48000)
+        rms = 20 * np.log10(np.sqrt(np.mean(loud[:, 24000:] ** 2)))
+        self.assertAlmostEqual(rms, video_join.LOUDNESS_DB, delta=1)  # the silence isn't counted (but for the block it shares)
+        self.assertEqual(float(np.abs(loud[:, :24000]).max()), 0.0)
+        spiky = quiet.copy()
+        spiky[:, 30000] = 0.9
+        self.assertLessEqual(float(np.abs(video_join.leveled(spiky, 48000)).max()), 1.0)  # a bang is rounded off, not clipped
+        self.assertIsNone(video_join.leveled(loud, 48000))  # already at level
+        self.assertIsNone(video_join.leveled(np.zeros((2, 48000), np.float32), 48000))
+        src, out = clip(self.dir / "a.mp4", 25), self.dir / "out.mp4"
+        with av.open(str(src)) as f:
+            before = [bytes(p) for p in f.demux(video=0) if p.size]
+        video_join.level(str(src), str(out))  # the clip's tone is at -17 dB: nothing to do
+        self.assertFalse(out.exists())
+        video_join.level(str(src), str(out), target=-10)
+        with av.open(str(out)) as f:
+            self.assertEqual([bytes(p) for p in f.demux(video=0) if p.size], before)  # the picture is copied, not encoded again
+        self.assertEqual(probe(out)[0], 25)
+        self.assertAlmostEqual(probe(out)[1], 25 / 24, delta=0.05)
+
     def test_join_drops_the_repeated_frames(self):
         out = self.dir / "out.mp4"
         self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 25)), str(clip(self.dir / "b.mp4", 25))])

@@ -3132,6 +3132,7 @@ class ChatTests(unittest.TestCase):
         self.assertIn("gouache, a keeper", text["text"])  # the original prompt, its tags kept from the writer
         self.assertIn("You are shown the picture", asked[0][0]["content"])
         self.assertIn("add up to exactly 20.", asked[0][0]["content"])
+        self.assertIn("When it is only a premise, direct it", asked[0][0]["content"])
         self.assertEqual(made["look"], "Soft gouache anime <lora:style:1>")
         self.assertEqual([s["cut"] for s in made["shots"]], [False, True, True, True])
         self.assertEqual([s["refer"] for s in made["shots"]], [True, True, False, True])
@@ -3159,6 +3160,40 @@ class ChatTests(unittest.TestCase):
         with self._board_writer(plan):
             made = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
         self.assertEqual([s["seconds"] for s in made["shots"]], [5, 5, 5, 5])  # H3 spoke both lines in 4.6 s of a 5 s shot
+
+    def test_storyboard_check_reads_each_picture_against_its_shot(self):
+        plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
+        faulty = {"seen": "two women", "faults": [{"what": "a second woman stands behind her", "serious": True}, {"what": "the rope is missing", "serious": False}], "fix": "She is alone on the stairs."}
+        request = {"check": {"plan": plan, "first": "data:image/png;base64,AAAA", "pictures": [{"index": 1, "picture": "data:image/png;base64,BBBB"}, {"index": 2, "picture": "data:image/png;base64,CCCC"}]}}
+        with self._board_writer(faulty, "I can't say") as asked:
+            made = orchestrator.storyboard_check({}, "planner", request)
+        people = {**self.KEEPER, "cast": [*self.KEEPER["cast"], {"name": "the sailor", "look": "a tall bearded man"}]}
+        people["shots"] = [{**s, "who": ["the keeper", "the sailor"] if k == 1 else s["who"]} for k, s in enumerate(self.KEEPER["shots"])]
+        with self._board_writer(people):
+            board = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
+        # 1: the first of the cast alone, painted from their own part of the first frame; 0: nobody, or more than one
+        self.assertEqual(([s["alone"] for s in board["shots"]], board["ending"]["alone"]), ([1, 0, 0, 1], 0))
+        self.assertEqual(made["checks"], [{"index": 1, "seen": "two women", "faults": ["a second woman stands behind her"], "fix": "She is alone on the stairs."},
+                                          {"index": 2, "seen": "", "faults": [], "fix": ""}])  # an answer that isn't the JSON passes the picture
+        shown = asked[0][-1]["content"]
+        self.assertEqual([p["image_url"]["url"][-4:] for p in shown if p["type"] == "image_url"], ["AAAA", "BBBB"])  # who is who, then the painted one
+        self.assertIn(orchestrator.scene_picture(plan, "", 1), shown[-1]["text"])
+
+    def test_storyboard_check_finds_the_people_of_a_painted_first_frame(self):
+        plan = orchestrator.scene_plan(json.dumps({**self.KEEPER, "cast": [{k: v for k, v in c.items() if k != "box"} for c in self.KEEPER["cast"]]}))
+        self.assertNotIn("<Picture cast1>", orchestrator.h3_scene(plan))
+        request = {"check": {"plan": plan, "first": "", "pictures": [{"index": 0, "picture": "data:image/png;base64,AAAA"}]}}
+        with self._board_writer({"faults": [], "boxes": {"The Keeper": [250, 100, 600, 980], "a ghost": [0, 0, 1, 1]}}) as asked:
+            made = orchestrator.storyboard_check({}, "planner", request)
+        self.assertEqual(made["plan"]["cast"][0]["box"], [0.25, 0.1, 0.6, 0.98])  # a local model's thousandths
+        self.assertIn("<Picture cast1>", made["scene"])
+        self.assertEqual(sum(p["type"] == "image_url" for p in asked[0][-1]["content"]), 1)
+
+    def test_storyboard_check_says_when_the_model_is_blind(self):
+        request = {"check": {"plan": orchestrator.scene_plan(json.dumps(self.KEEPER)), "pictures": [{"index": 1, "picture": "data:image/png;base64,BBBB"}]}}
+        with self._board_writer("x") as asked, patch.object(orchestrator, "vision_problem", lambda c, r: "no projector"):
+            self.assertEqual(orchestrator.storyboard_check({}, "planner", request), {"checks": [], "blind": "no projector"})
+        self.assertEqual(asked, [])
 
     def test_storyboard_keeps_a_whip_inside_its_shot(self):
         whip = "They clash, the camera whipping to the sorcerer, then snapping to the warrior."
