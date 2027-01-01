@@ -99,7 +99,24 @@ if (typeof document !== 'undefined') {
     $('#sbpaint').disabled = !on.paint;
     $('#sbsend').disabled = !on.send;
     $('#sbcancel').hidden = !on.cancel;
+    drawFaces(b.faces || []);
     drawShots(b);
+  }
+
+  // Everybody's own picture, painted first and used for every shot they are in (tap: full screen); Use mine puts the user's in its place.
+  function drawFaces(faces) {
+    const row = $('#sbfaces'), key = JSON.stringify(faces);
+    row.hidden = !faces.length;
+    if (row.dataset.key === key) return;
+    row.dataset.key = key;
+    row.replaceChildren(...faces.map((f, index) => {
+      const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true,
+        onchange: e => { const picked = e.target.files[0]; e.target.value = ''; sendPicture('face', picked, { index }); } });
+      return h('figure', {},
+        f.still ? h('img', { src: apiUrl(f.still), alt: f.name, onclick: () => openViewer([{ src: apiUrl(f.still) }], 0) }) : h('div', { class: 'sbnoface' }, 'Not painted yet'),
+        h('figcaption', {}, f.name), file, h('button', { type: 'button', class: 'chip', onclick: () => file.click() }, 'Use mine'),
+        f.again ? h('button', { type: 'button', class: 'chip', onclick: () => post('face', { index, again: true }).catch(report) }, 'Paint again') : '');
+    }));
   }
 
   function drawShots(b) {

@@ -1815,6 +1815,12 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 .sbrow label .muted { margin: 0; }
 .sbgo { justify-content: flex-end; }
 .sbcancel { margin-left: auto; }
+.sbfaces { display: flex; gap: 12px; overflow-x: auto; margin-bottom: 8px; }
+.sbfaces figure { margin: 0; flex: none; width: 92px; display: grid; gap: 5px; }
+.sbfaces img, .sbnoface { width: 92px; height: 140px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+.sbfaces img { cursor: zoom-in; }
+.sbnoface { display: grid; place-items: center; text-align: center; font-size: 12px; color: var(--muted); }
+.sbfaces figcaption { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sbthumb { height: 40px; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; }
 #sbshape { margin: 8px 0 0; }
 .sbsendcard { margin-top: 0; justify-content: space-between; }

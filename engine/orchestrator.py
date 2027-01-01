@@ -5034,9 +5034,22 @@ def fit_seconds(lengths: list[int], total: int) -> list[int]:
 
 def scene_people(plan: dict[str, Any], part: dict[str, Any]) -> list[str]:
     """Who is in the picture of a shot or the ending: those its "shown" describes; without any, all its people. A shot's people can be
-    more than its first frame shows (a close-up of a boot, and who it runs at)."""
+    more than its first frame shows (a close-up of a boot, and who it runs at). From left to right, as its words place them, else as they
+    are named: the painter puts people side by side in the order it gets them, whatever the words say."""
     names = {c["name"] for c in plan["cast"]}
-    return [n for n in part["shown"] if n in names] or [n for n in part["in_view"] if n in names]
+    who = [n for n in part["shown"] if n in names] or [n for n in part["in_view"] if n in names]
+    text = part.get("opening") or part.get("picture") or ""
+    first = {n: m.start() if (m := re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text, re.I)) else len(text) for n in who}
+
+    def place(n: str) -> tuple[int, int]:
+        words = text[first[n]:min([at for at in first.values() if at > first[n]], default=len(text))]  # what is said of them, up to the next one
+        side = SIDE.search(words)
+        return {"left": 0, "right": 2}.get(next(filter(None, side.groups())).lower(), 1) if side else 1, first[n]
+    return sorted(who, key=place)
+
+
+# where somebody is, not where they face or which hand: "on the left", "in the right foreground", "centre-right"
+SIDE = re.compile(r"\b(?:on|at|in|to) the (?:far |lower |upper )?(left|right|centre|center|middle)\b|\bcent(?:re|er)[- ](left|right)\b", re.I)
 
 
 def scene_reference(plan: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
@@ -5057,7 +5070,8 @@ def scene_picture(plan: dict[str, Any], look: str, k: int) -> str:
     shot = plan["shots"][k] if k < len(plan["shots"]) else plan["ending"]
     full, cap = {c["name"]: c["look"] for c in plan["cast"]}, lambda text: text[:1].upper() + text[1:]
     who = scene_people(plan, shot)
-    alone = "There is nobody in the picture." if not who else f"{cap(who[0])} is the only person in the picture." if len(who) == 1 else ""
+    alone = "There is nobody in the picture." if not who else f"{cap(who[0])} is the only person in the picture." if len(who) == 1 else (
+        f"Exactly {('two', 'three', 'four')[len(who) - 2] if len(who) < 5 else len(who)} are in the picture: {', '.join(who[:-1])} and {who[-1]}, each once.")  # a painter given two people's pictures draws one of them twice at times
     parts = [LORA_TAG.sub("", look), shot.get("opening") or shot.get("picture") or shot.get("framing") or "", alone,
              *(f"{cap(n)}: {shot['shown'].get(n) or full[n]}" for n in who), f"Setting: {shot['place']}" if shot["place"] else ""]
     return " ".join(p.strip().rstrip(".") + "." for p in parts if p.strip()) + "".join(LORA_TAG.findall(look))
@@ -5069,15 +5083,18 @@ def h3_scene(plan: dict[str, Any], ending: bool = True) -> str:
     """A storyboard as one MiniMax H3 prompt in its reference format, every shot in it: each person is a <Subject N>, tied to their own
     picture (<Picture castN>; the launcher makes it the first frame for somebody without one), and each shot's picture is its first frame, pinned on its cut. ending: the last shot runs
     into its own picture."""
-    cast, shots = plan["cast"], plan["shots"]
-    number = {c["name"]: k for k, c in enumerate(cast, 1)}
+    shots = plan["shots"]
+    told = " ".join(f"{s['framing']} {s['action']}" for s in shots)  # only who these shots show or name: somebody kept for a later render isn't known to this one
+    cast = [(k, c) for k, c in enumerate(plan["cast"], 1)
+            if any(c["name"] in s["in_view"] for s in shots) or re.search(rf"(?<!\w){re.escape(c['name'])}(?!\w)", told, re.I)]
+    number = {c["name"]: n for n, (_, c) in enumerate(cast, 1)}
 
     def tag(text: str) -> str:  # people by their subject numbers, a longer name before one inside it
         for n in sorted(number, key=len, reverse=True):
             text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", f"<Subject {number[n]}>", text, flags=re.I)
         return re.sub(r"<Subject (\d+)>((?:,? in [^.<]*?)?,? says: <d>)", r"<Subject \1> (S\1)\2", text)
-    defs = [f"<Subject {k}> is {c['name']} in <Picture cast{k}>: {c['look'].rstrip('.')}." for k, c in enumerate(cast, 1)]
-    seen = {c["name"]: ", ".join(f"[Shot {k}]" for k, s in enumerate(shots, 1) if c["name"] in s["in_view"]) for c in cast}
+    defs = [f"<Subject {number[c['name']]}> is {c['name']} in <Picture cast{k}>: {c['look'].rstrip('.')}." for k, c in cast]
+    seen = {c["name"]: ", ".join(f"[Shot {k}]" for k, s in enumerate(shots, 1) if c["name"] in s["in_view"]) for _, c in cast}
     kept = [f"<Subject {number[n]}> (appears in {where}): fully_preserved - the face, hair, build and clothes stay the same." for n, where in seen.items() if where]
 
     def pin(name: str, k: int, what: str) -> str:
@@ -5277,6 +5294,7 @@ Rules:
 - Write a spoken line as: NAME, in VOICE, says: <d>[English] the words</d>, with the language it is in.
 - With an original prompt, word "style" and every "look" as it does, but where it and the picture differ (a colour, a garment) the picture is right.
 - Everywhere but in "look", call people only by their cast names and never describe their looks. Everybody who is seen at any moment is in "cast" with a name and a look, also who is only there at the end or behind somebody else, and is in the "who" of that shot. "opening" and "ending" are still pictures: no movement, sound or speech in them. They say only what is there, never what is missing or not yet: for a lamp still out, "a black, dark lamp room". Say light by where it comes from ("lit warm from behind"), never as a glow on a cheek or a hand. Name the shot size first and keep to it: a close-up is the face filling the picture, with nothing below the shoulders and nothing in the hands.
+- With more than one in "opening" or "ending", name them from left to right, each with their side of the frame.
 - Somebody seen from behind: say in "opening" that the camera is behind them, that their back is to us and that their face is out of sight, and "shown" holds the back of the head and of the clothes, no face, eyes or glasses.
 - A thing the story turns on (a flower, a sword, a letter) has one look: give its kind, size and colour in the same words every time it is in an "opening" or the "ending", and say where it is or in which hand.
 - Give each place two or three things of its own that never move, each with its material and colour, and say them in the same words in every "place" there, as far as the shot sees them. Keep its light the same too, unless the idea goes somewhere else; then carry over the weather, the time of day and the palette."""

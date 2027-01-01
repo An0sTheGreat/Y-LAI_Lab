@@ -99,13 +99,15 @@ public partial class MainWindow
                 throw new OperationCanceledException();
             var painted = todo.Where(s => s.Failed.Length == 0 && File.Exists(s.Still)).ToList();
             var said = await CheckStillsAsync(painted);
+            if (said.Count == 0 && best.Count > 0 && !_sbStopped) // it could look at the round before: once more
+                said = await CheckStillsAsync(painted);
             if (_sbStopped)
                 throw new OperationCanceledException();
             todo = [];
             foreach (var s in painted)
             {
                 var (faults, fix) = said.GetValueOrDefault(s, ([], ""));
-                if (!best.TryGetValue(s, out var b) || faults.Count < b.Faults.Count)
+                if (!best.TryGetValue(s, out var b) || said.ContainsKey(s) && faults.Count < b.Faults.Count) // one nobody looked at doesn't take the place of one with known faults
                     best[s] = (s.Still, s.Picture, faults);
                 if (faults.Count == 0 || round == StillRepaints)
                     continue;

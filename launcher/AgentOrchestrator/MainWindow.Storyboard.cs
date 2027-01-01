@@ -589,8 +589,10 @@ public partial class MainWindow
     // path: the user's picture of one of the cast; null: theirs is painted again, and the shots they are in with it. What stopped it, or null.
     private string? BoardSetFace(int who, string? path)
     {
+        if (who < 1 || who > _sbCast.Count)
+            return "No such character";
         if (_sbWriting || _sbPumping || _filming)
-            return "Wait until the running job is done";
+            return "The characters are locked while jobs run";
         if (path is not null && BoardBitmap(path, 320) is null)
             return "That picture couldn't be opened";
         _sbCast[who - 1].Still = path is null ? "" : KeepOwnPicture(path);
@@ -1031,7 +1033,7 @@ public partial class MainWindow
             var (from, count) = ((int)part!["from"]!, (int)part["shots"]!);
             List<ScenePicture> pictures = [new("first", _board[from].Still, 0)];
             for (var k = 1; k <= ((_sbPlan?["cast"] as JsonArray)?.Count ?? 0); k++)
-                if (CastPicture(k) is { } person)
+                if (((string)part["prompt"]!).Contains($"<Picture cast{k}>") && CastPicture(k) is { } person)
                     pictures.Add(new($"cast{k}", person));
             double cut = _board[from].Seconds;
             foreach (var s in _board.Skip(from + 1).Take(count - 1))

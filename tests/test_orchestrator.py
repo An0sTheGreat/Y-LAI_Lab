@@ -3287,6 +3287,14 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("already playing", one)
         self.assertIn("goes on after", one)
         self.assertIn("ending", made)
+        sailor = {**long, "cast": [{"name": "the sailor", "look": "a tall bearded man"}, *long["cast"]]}  # only in the last shot: the first part neither knows nor shows them
+        sailor["shots"] = [*long["shots"][:3], {**long["shots"][3], "who": ["the keeper", "the sailor"]}]
+        with self._board_writer(sailor):
+            one, two = (s["prompt"] for s in orchestrator.storyboard_write({}, "planner", {**self.BOARD, "seconds": 30})["scenes"][-2:])
+        self.assertNotIn("sailor", one)
+        self.assertNotIn("<Picture cast1>", one)
+        self.assertIn("<Subject 1> is the keeper in <Picture cast2>:", one)
+        self.assertIn("<Subject 1> is the sailor in <Picture cast1>:", two)
         for shot, framing in zip(made["shots"][1:], ("opens on wide shot from the side.", "opens on very wide shot over the water.", "opens on close-up of <Subject 1>.")):  # its shots one by one still, when a picture is gone
             self.assertIn("<Picture 2> is the first frame of [Shot 1].", shot["prompt"])  # the lines VideoGen.PlaceStill rewords
             self.assertIn("<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>.", shot["prompt"])
@@ -3404,6 +3412,18 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(orchestrator.fit_seconds([10, 10, 5], 20), [7, 8, 5])
         self.assertEqual(orchestrator.fit_seconds([1, 9], 10), [2, 8])
 
+    def test_scene_people_stand_left_to_right_as_the_picture_says(self):
+        # Krea 2 places people from left to right in the order of their pictures, whatever the words say
+        plan = {"cast": [{"name": "the detective", "look": "a"}, {"name": "the killer", "look": "b"}]}
+        order = lambda text: orchestrator.scene_reference(plan, {"in_view": ["the detective", "the killer"], "shown": {}, "opening": text})["people"]
+        for text, people in (("The killer stands on the left, the detective on the right, both facing each other.", [2, 1]),
+                             ("The detective stands at the right, a lamp in his left hand, the killer in the left foreground.", [2, 1]),
+                             ("The detective stands centre-right facing left, the killer on the left facing right.", [2, 1]),
+                             ("The detective stands on the left facing right, the killer behind him on the right.", [1, 2]),
+                             ("Wide shot from the left. The killer walks ahead of the detective.", [2, 1]),  # no sides: as they are named
+                             ("An empty street.", [1, 2])):
+            self.assertEqual(order(text), people, text)
+
     def test_scene_picture_describes_only_what_it_shows(self):
         plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
         close = orchestrator.scene_picture(plan, "Soft gouache anime. <lora:style:1>", 3)
@@ -3417,6 +3437,8 @@ class ChatTests(unittest.TestCase):
         # two people in the shot, one in the picture it opens on: the other isn't painted in
         two = {**self.KEEPER, "cast": [*self.KEEPER["cast"], {"name": "the sailor", "look": "a tall bearded man"}]}
         two["shots"] = [*self.KEEPER["shots"][:3], {**self.KEEPER["shots"][3], "who": ["the keeper", "the sailor"]}]
+        both = {**two, "shots": [{**two["shots"][0], "who": ["the keeper", "the sailor"], "shown": {}}, *two["shots"][1:]]}
+        self.assertIn("Exactly two are in the picture: the keeper and the sailor, each once.", orchestrator.scene_picture(orchestrator.scene_plan(json.dumps(both)), "x", 0))
         face = orchestrator.scene_picture(orchestrator.scene_plan(json.dumps(two)), "x", 3)
         self.assertIn("The keeper is the only person in the picture.", face)
         self.assertNotIn("bearded", face)

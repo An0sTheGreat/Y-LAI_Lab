@@ -464,6 +464,7 @@ public partial class MainWindow
             ("POST", "/api/videos/delete") => await Dispatcher.InvokeAsync(() => WebVideosDelete(WebBody(body))),
             ("GET", "/api/storyboard") => await Dispatcher.InvokeAsync(WebBoard),
             ("GET", "/api/storyboard/still") => await Dispatcher.InvokeAsync(() => WebBoardStill(query.GetValueOrDefault("i"))),
+            ("GET", "/api/storyboard/face") => await Dispatcher.InvokeAsync(() => WebBoardFace(query.GetValueOrDefault("i"))),
             ("GET", "/api/storyboard/picture") => await Dispatcher.InvokeAsync(WebBoardPicture),
             ("POST", _) when path.StartsWith("/api/storyboard/") => await Dispatcher.InvokeAsync(() => WebBoardPost(path["/api/storyboard/".Length..], WebBody(body))),
             ("POST", "/api/videos/upscale") => await Dispatcher.InvokeAsync(() => WebVideosUpscale(WebBody(body))),
@@ -1121,6 +1122,7 @@ public partial class MainWindow
     internal async Task<bool> WebAppSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: {what}"); return false; }
+        _llamaStateFile = Path.Combine(AppSettings.DataRoot, "llama-state.json"); // never the real server's record
         if (ChatPictures.Smoke() is { } pictures)
             return Fail("a reply's pictures: " + pictures);
         static async Task<bool> Until(Func<bool> done)

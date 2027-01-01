@@ -25,6 +25,7 @@ public partial class MainWindow
             writing = b.Writing, busy = b.Writing || b.Running is not null || b.Waiting.Length > 0,
             canWrite = b.CanWrite, canPaint = b.CanPaint, canSend = b.CanSend, cancel = b.Writing || b.Running is not null || b.Waiting.Length > 0,
             queue = new { running = b.Running is { } r ? new { shot = r.Shot, kind = r.Kind } : null, waiting = b.Waiting.Select(j => new { shot = j.Shot, kind = j.Kind }) },
+            faces = _sbCast.Select((c, i) => new { name = c.Name, still = CastPicture(i + 1) is { } own ? WebBoardFileUrl($"face?i={i}&", own) : null, again = c.Prompt.Length > 0 && Face(i + 1) is not null }),
             shots = b.Shots.Select(x => new
             {
                 index = x.Index, seconds = x.Seconds, camera = x.Camera, cameras = x.Cameras, picture = x.Prompt, action = x.Action, summary = x.Summary,
@@ -37,7 +38,7 @@ public partial class MainWindow
     private (int, object) WebBoardDid(string? problem, string? note = null) => problem switch
     {
         null => (200, new { ok = true, note, board = WebBoard().Item2 }),
-        "No such shot" => (404, new { error = problem }),
+        "No such shot" or "No such character" => (404, new { error = problem }),
         _ when problem.Contains("locked") || problem.Contains("being written") || problem.StartsWith("Paint every still") => (409, new { error = problem }),
         _ => (400, new { error = problem }),
     };
@@ -47,6 +48,8 @@ public partial class MainWindow
         : WebNotFound;
 
     private (int, object) WebBoardStill(string? index) => BoardState().Shots is var shots && int.TryParse(index, out var i) && i >= 0 && i < shots.Length ? WebBoardImage(shots[i].Still) : WebNotFound;
+
+    private (int, object) WebBoardFace(string? index) => int.TryParse(index, out var i) && CastPicture(i + 1) is { } own ? WebBoardImage(own) : WebNotFound;
 
     private (int, object) WebBoardPicture() => WebBoardImage(BoardState().Picture);
 
@@ -99,6 +102,8 @@ public partial class MainWindow
                     : "Sent. The stills need MiniMax H3: choose it on Video Generation before Generate" : null);
             case "picture": // the picture the video starts on ("" clears it); Aspect follows its shape
                 return WebField(body, "data").Length == 0 ? WebBoardDid(BoardSetPicture("")) : WebBoardFromPhone(body, BoardSetPicture, () => BoardState().Status);
+            case "face": // the user's own picture of one of the cast, or "again": theirs is painted again
+                return body.ValueKind == JsonValueKind.Object && body.TryGetProperty("again", out _) ? WebBoardDid(BoardSetFace(index + 1, null)) : WebBoardFromPhone(body, path => BoardSetFace(index + 1, path));
             case "still": // the user's own picture as a shot's still
                 return WebBoardFromPhone(body, path => BoardSetStill(index, path));
             default:
@@ -189,7 +194,7 @@ public partial class MainWindow
         // a written board (the live test's plan path): its shots, a typed prompt going stale, the refusals
         var still = Path.Combine(AppSettings.DataRoot, "storyboard-smoke.png");
         File.WriteAllBytes(still, Convert.FromBase64String(wide));
-        using (var plan = JsonDocument.Parse("""{"look":"rain","video_prompt":"v","shots":[{"seconds":5,"picture":"a","camera":"Side view","action":"x"},{"seconds":5,"picture":"b","camera":"Close-up","action":"y"}]}"""))
+        using (var plan = JsonDocument.Parse("""{"look":"rain","video_prompt":"v","cast":[{"name":"the keeper","picture":"a keeper"},{"name":"the sailor","picture":""}],"shots":[{"seconds":5,"picture":"a","camera":"Side view","action":"x"},{"seconds":5,"picture":"b","camera":"Close-up","action":"y","people":[1]}]}"""))
             ShowBoard(plan.RootElement, "");
         (_board[0].Still, _board[0].Painted) = (still, BoardKey(_board[0]));
         ShowBoardPage();
@@ -213,6 +218,14 @@ public partial class MainWindow
         if (own.Status != 200 || own.Body?["board"]?["shots"]?[1]?["still"] is null || (await Send("/api/storyboard/still", """{"index":1,"data":"bad!"}""")).Status != 400 ||
             (await Send("/api/storyboard/still", $$"""{"index":9,"data":"data:image/png;base64,{{wide}}"}""")).Status != 404)
             return Fail($"own still: {own.Status} {own.Body}");
+        _board[1].Painted = BoardKey(_board[1]);
+        _board[1].Dropped = false; // as painted: another picture of the keeper makes it stale
+        var face = await Send("/api/storyboard/face", $$"""{"index":0,"data":"data:image/png;base64,{{wide}}"}""");
+        if (face.Status != 200 || face.Body?["board"]?["faces"]?.AsArray() is not [{ } f0, { } f1] || f0["name"]?.ToString() != "the keeper" || f0["still"]?.ToString() is not { } faceUrl || f1["still"] is not null
+            || f0["again"]?.GetValue<bool>() != true || face.Body["board"]!["shots"]?[1]?["stale"]?.GetValue<bool>() != true || (await Send(faceUrl)).Status != 200
+            || (await Send("/api/storyboard/face?i=1")).Status != 404 || (await Send("/api/storyboard/face", """{"index":5,"again":true}""")).Status != 404)
+            return Fail($"a character's own picture: {face.Status} {face.Body}");
+        _sbCast.Clear();
         if ((await Send("/api/storyboard/cancel", "{}")).Status != 200 || (await Send("/api/storyboard/look", """{"text":"dusk"}""")).Body?["board"]?["look"]?.ToString() != "dusk")
             return Fail("cancel or look");
         _board.Clear();
