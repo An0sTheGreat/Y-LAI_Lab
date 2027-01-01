@@ -54,6 +54,7 @@ internal sealed class ImageSettings
     // a GPU budget in GiB (--max-vram) after a run ran out of GPU memory even with Low VRAM: the weights past it stay in RAM and
     // stream in, leaving room for the run's buffers (about 30% slower); 0 = none. Set by the app for this session, never saved.
     [System.Text.Json.Serialization.JsonIgnore] public double MaxVramGb { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public string RefImage { get; set; } = ""; // a picture whose people the run paints again (ImageGen.WithReference), "" = none
     public double Strength { get; set; } = 0.75;
     public string InitImage { get; set; } = ""; // "" = text to image
     public string LocalModel { get; set; } = ""; // a main model from the user's models folder in place of the recipe's download
@@ -672,6 +673,20 @@ internal static class ImageGen
 
     private static readonly string[] GenerationFlags = ["-p", "-n", "--cfg-scale", "--steps", "-W", "-H", "-s", "-b", "--sampling-method", "--scheduler", "-i", "--strength", "-o"];
 
+    // Krea 2's identity LoRA: with it the model paints a reference picture's person again, in another pose and place. The rank-64 cut of v1.1.
+    public static readonly ImageFile IdentityLora = new(LoraFlag, "conradlocke/krea2-identity-edit", "krea2_identity_edit_v1_1_r64.safetensors", 457111048);
+
+    // s set to paint picture's people again; why it can't ("" when it can: s is unchanged otherwise). loraDir: the recipe's LoRA folder (LoraFolder).
+    public static string WithReference(ImageSettings s, string picture, string? loraDir)
+    {
+        if (s.RecipeId != "krea-2-turbo" || s.SharedModel.Length > 0 || s.RemoteModel.Length > 0)
+            return "only Krea 2 on this PC paints from a picture";
+        if (loraDir is null || !File.Exists(Path.Combine(loraDir, IdentityLora.Path)))
+            return "its character LoRA isn't installed";
+        (s.RefImage, s.Loras) = (picture, [new(IdentityLora.Path, 1), .. s.Loras]);
+        return "";
+    }
+
     public static (List<string> Context, JsonObject Request) ServerArgs(ImageRecipe recipe, ImageSettings s, IReadOnlyList<string> paths, string? loraFolder = null)
     {
         var args = Args(recipe, s, paths, "", loraFolder);
@@ -712,6 +727,8 @@ internal static class ImageGen
             request["lora"] = loras;
         if (G("--strength") is { } strength) // the start image itself goes as base64 "init_image" (MainWindow reads the file)
             request["strength"] = double.Parse(strength, CultureInfo.InvariantCulture);
+        if (s.RefImage.Length > 0) // the picture itself goes as base64 "ref_images", as the start image does
+            request["ref_image_args"] = "preset=krea2_edit,pass_to_vlm=false";
         return (context, request);
     }
 
@@ -1000,6 +1017,29 @@ internal static class ImageGen
             !JsonSerializer.Serialize(migrated).Contains("ImageExtraLora") &&
             JsonSerializer.Deserialize<ImageSettings>(JsonSerializer.Serialize(new ImageSettings { Loras = [new("a.gguf", 0.6), new("b.gguf")] }))!.Loras.SequenceEqual([new LoraPick("a.gguf", 0.6), new LoraPick("b.gguf", 0.8)]),
             "the Extra LoRA's settings move into LoRA slot 1; the slots survive the settings and the picture's .json");
+        // painting from a reference picture: Krea 2's identity LoRA first among the picks, on this PC and with its file there only
+        var refDir = Directory.CreateTempSubdirectory("ao-reference-").FullName;
+        try
+        {
+            string Why(ImageSettings s) => WithReference(s, "first.png", refDir);
+            ImageSettings Krea() => new() { RecipeId = "krea-2-turbo", Prompt = "a keeper", Loras = [.. Enumerable.Range(0, MaxLoras).Select(i => new LoraPick($"{i}.safetensors"))] };
+            var bare = Krea();
+            Check(Why(bare) == "its character LoRA isn't installed" && bare is { RefImage: "", Loras.Count: MaxLoras } && !ServerArgs(kreaRecipe, bare, Paths(kreaRecipe, "", [], root)).Request.ContainsKey("ref_image_args"),
+                "reference: without the LoRA the picture is painted from its text");
+            File.WriteAllBytes(Path.Combine(refDir, IdentityLora.Path), [0]);
+            var seen = Krea();
+            Check(Why(seen) == "" && seen is { RefImage: "first.png", Loras: [{ File: "krea2_identity_edit_v1_1_r64.safetensors", Strength: 1 }, { File: "0.safetensors" }, ..] } && Krea().Loras.Count == MaxLoras,
+                "reference: the identity LoRA goes first, so five picked LoRAs don't push it out");
+            File.WriteAllBytes(Path.Combine(refDir, "Krea2_HMNSFW_AIO.safetensors"), [0]);
+            var sent = ServerArgs(kreaRecipe, seen, [.. Paths(kreaRecipe, "", [], root).Select((p, i) => kreaRecipe.Files[i].Flag == LoraFlag ? Path.Combine(refDir, "Krea2_HMNSFW_AIO.safetensors") : p)], refDir).Request;
+            Check((string?)sent["ref_image_args"] == "preset=krea2_edit,pass_to_vlm=false" && sent["lora"]!.AsArray().Select(l => (string?)l!["path"]).SequenceEqual(["Krea2_HMNSFW_AIO.safetensors", IdentityLora.Path]),
+                "reference: both LoRAs and the edit preset are sent: " + sent.ToJsonString());
+            const string other = "only Krea 2 on this PC paints from a picture";
+            Check(Why(new() { RecipeId = "z-image-turbo" }) == other && Why(new() { RecipeId = "krea-2-turbo", SharedModel = "krea-2-turbo" }) == other && Why(new() { RecipeId = "krea-2-turbo", RemoteModel = "x" }) == other,
+                "reference: no other model takes one");
+            Check(!JsonSerializer.Serialize(seen).Contains("first.png"), "reference: not kept with the picture's settings");
+        }
+        finally { Directory.Delete(refDir, true); }
         // the LoRA slots: a .gguf beside MOSS's turbo LoRA, their tags after the turbo one in order, a trigger at the prompt's start once, with the switch off too
         var xroot = Directory.CreateTempSubdirectory("ao-xlora-").FullName;
         try
