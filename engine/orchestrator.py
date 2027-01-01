@@ -5039,6 +5039,10 @@ def scene_people(plan: dict[str, Any], part: dict[str, Any]) -> list[str]:
     names = {c["name"] for c in plan["cast"]}
     who = [n for n in part["shown"] if n in names] or [n for n in part["in_view"] if n in names]
     text = part.get("opening") or part.get("picture") or ""
+    for n in who[:]:  # a boot in the foreground: with the whole person described, the painter draws the whole person
+        seen = re.findall(rf"(?<!\w){re.escape(n)}(?!\w)(['\u2019]s (?:[\w-]+ ){{0,3}}?{LIMB}\b)?", text, re.I)
+        if seen and all(seen):
+            who.remove(n)
     first = {n: m.start() if (m := re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text, re.I)) else len(text) for n in who}
 
     def place(n: str) -> tuple[int, int]:
@@ -5048,6 +5052,7 @@ def scene_people(plan: dict[str, Any], part: dict[str, Any]) -> list[str]:
     return sorted(who, key=place)
 
 
+LIMB = "(?:boots?|shoes?|foot|feet|heels?|hands?|fists?|fingers?)"
 # where somebody is, not where they face or which hand: "on the left", "in the right foreground", "centre-right"
 SIDE = re.compile(r"\b(?:on|at|in|to) the (?:far |lower |upper )?(left|right|centre|center|middle)\b|\bcent(?:re|er)[- ](left|right)\b", re.I)
 
@@ -5070,7 +5075,7 @@ def scene_picture(plan: dict[str, Any], look: str, k: int) -> str:
     shot = plan["shots"][k] if k < len(plan["shots"]) else plan["ending"]
     full, cap = {c["name"]: c["look"] for c in plan["cast"]}, lambda text: text[:1].upper() + text[1:]
     who = scene_people(plan, shot)
-    alone = "There is nobody in the picture." if not who else f"{cap(who[0])} is the only person in the picture." if len(who) == 1 else (
+    alone = "There is nobody in the picture." * (not shot["in_view"]) if not who else f"{cap(who[0])} is the only person in the picture." if len(who) == 1 else (
         f"Exactly {('two', 'three', 'four')[len(who) - 2] if len(who) < 5 else len(who)} are in the picture: {', '.join(who[:-1])} and {who[-1]}, each once.")  # a painter given two people's pictures draws one of them twice at times
     parts = [LORA_TAG.sub("", look), shot.get("opening") or shot.get("picture") or shot.get("framing") or "", alone,
              *(f"{cap(n)}: {shot['shown'].get(n) or full[n]}" for n in who), f"Setting: {shot['place']}" if shot["place"] else ""]
@@ -5296,6 +5301,7 @@ Rules:
 - Write a spoken line as: NAME, in VOICE, says: <d>[English] the words</d>, with the language it is in.
 - With an original prompt, word "style" and every "look" as it does, but where it and the picture differ (a colour, a garment) the picture is right.
 - Everywhere but in "look", call people only by their cast names and never describe their looks. Everybody who is seen at any moment is in "cast" with a name and a look, also who is only there at the end or behind somebody else, and is in the "who" of that shot. "opening" and "ending" are still pictures: no movement, sound or speech in them. They say only what is there, never what is missing or not yet: for a lamp still out, "a black, dark lamp room". Say light by where it comes from ("lit warm from behind"), never as a glow on a cheek or a hand. Name the shot size first and keep to it: a close-up is the face filling the picture, with nothing below the shoulders and nothing in the hands.
+- Somebody of whom only a part is in the picture (a boot, a hand) is not in its "shown": say that part in "opening", with its clothes and their colour.
 - With more than one in "opening" or "ending", name them from left to right, each with their side of the frame.
 - Somebody seen from behind: say in "opening" that the camera is behind them, that their back is to us and that their face is out of sight, and "shown" holds the back of the head and of the clothes, no face, eyes or glasses.
 - A thing the story turns on (a flower, a sword, a letter) has one look: give its kind, size and colour in the same words every time it is in an "opening" or the "ending", and say where it is or in which hand.

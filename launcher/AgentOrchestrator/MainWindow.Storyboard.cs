@@ -977,12 +977,11 @@ public partial class MainWindow
         }
     }
 
-    // The pictures a shot's people are painted from: each one's own. Several who were only seen together in the user's first frame: the whole of
-    // it, since each cut-out can hold a part of the other.
+    // The pictures a shot's people are painted from: each one's own, from left to right; without any the first frame, which copies its view too.
     private IReadOnlyList<string> ShotPeople(BoardShot s)
     {
         var own = s.People.Select(CastPicture).OfType<string>().ToList();
-        return s.Index > 0 && s.People.Length > 0 && File.Exists(_board[0].Still) && (own.Count == 0 || own.Count > 1 && s.People.All(k => Face(k) is null)) ? [_board[0].Still] : own;
+        return own.Count == 0 && s.People.Length > 0 && s.Index > 0 && File.Exists(_board[0].Still) ? [_board[0].Still] : own;
     }
 
     // The board on Video Generation: its video prompt, length and first frame filled in, and its shots and stills kept where that

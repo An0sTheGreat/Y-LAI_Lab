@@ -3425,6 +3425,8 @@ class ChatTests(unittest.TestCase):
                              ("The detective stands centre-right facing left, the killer on the left facing right.", [2, 1]),
                              ("The detective stands on the left facing right, the killer behind him on the right.", [1, 2]),
                              ("Wide shot from the left. The killer walks ahead of the detective.", [2, 1]),  # no sides: as they are named
+                             ("Low close shot. The detective's wet black shoe lands in a puddle, large in the foreground, the killer stands far behind it.", [2]),  # only a part of him
+                             ("The detective's hand is on the wall, the detective looks up at the killer.", [1, 2]),
                              ("An empty street.", [1, 2])):
             self.assertEqual(order(text), people, text)
 
@@ -3438,6 +3440,10 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("rubber boots", close)  # "shown" replaces the whole look
         self.assertIn("rubber boots", orchestrator.scene_picture(plan, "x", 1))
         self.assertIn("There is nobody in the picture.", orchestrator.scene_picture(plan, "x", 4))  # the ending
+        boot = {**self.KEEPER, "shots": [{**self.KEEPER["shots"][0], "opening": "Close shot of the keeper's boot on the stair"}, *self.KEEPER["shots"][1:]]}
+        boot = orchestrator.scene_picture(orchestrator.scene_plan(json.dumps(boot)), "x", 0)
+        self.assertNotIn("nobody", boot)  # it is somebody's
+        self.assertNotIn("grey curls", boot)
         # two people in the shot, one in the picture it opens on: the other isn't painted in
         two = {**self.KEEPER, "cast": [*self.KEEPER["cast"], {"name": "the sailor", "look": "a tall bearded man"}]}
         two["shots"] = [*self.KEEPER["shots"][:3], {**self.KEEPER["shots"][3], "who": ["the keeper", "the sailor"]}]
