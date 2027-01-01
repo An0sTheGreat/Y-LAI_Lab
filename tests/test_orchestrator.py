@@ -3214,6 +3214,74 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("--bare", command)  # it would ignore the sign-in
         self.assertNotIn("--effort", ran[1][0])
 
+    # a writer's reply for the Storyboard (orchestrator.STORYBOARD_PLAN's format)
+    KEEPER = {
+        "style": "Soft gouache anime",
+        "cast": [{"name": "the keeper", "look": "a stout old woman, grey curls under a purple cap, a cream collar, a yellow raincoat, black rubber boots",
+                  "voice": "a low voice", "box": [0.36, 0.08, 0.66, 0.99]}],
+        "shots": [
+            {"seconds": 6, "who": ["the keeper"], "camera": "low medium shot", "summary": "She climbs.", "place": "A plaster stairwell, blue night light",
+             "framing": "Medium shot from below, the keeper at the left", "action": "The keeper turns and climbs the stairs; the camera follows her up.",
+             "opening": "Medium shot. The keeper holds a lit lantern", "shown": {}},
+            {"seconds": 4, "who": ["the keeper"], "camera": "wide shot", "summary": "She lights the lamp.", "place": "A dark glass lamp room",
+             "framing": "Wide shot from the side", "action": "The keeper opens the lens and lights the lamp.", "opening": "Wide shot. The keeper stands before a dark lens", "shown": {}},
+            {"seconds": 4, "who": [], "camera": "very wide shot", "summary": "The beam finds a boat.", "place": "A black sea under a storm",
+             "framing": "Very wide shot over the water", "action": "The beam sweeps the waves and finds a boat.", "opening": "Very wide shot. A dark lighthouse at the left", "shown": {}},
+            {"seconds": 6, "who": ["the keeper"], "camera": "close-up", "summary": "She says it.", "place": "Behind a rainy window",
+             "framing": "Close-up of the keeper", "action": "She smiles. The keeper, in a low voice, says: <d>[English] Welcome home.</d> The camera pulls back to the whole lighthouse.",
+             "opening": "Close-up. The keeper looks out at the sea", "shown": {"the keeper": "grey curls under a purple cap, a cream collar"}}],
+        "ending": {"who": [], "camera": "wide shot", "place": "A stormy sea at night", "picture": "Wide shot of the whole lighthouse, its beam over the waves", "shown": {}},
+        "sound": "Wind and rain.", "music": "Slow strings."}
+
+    def test_scene_prompt_names_each_picture_on_its_cut(self):
+        plan = orchestrator.scene_plan("Here it is:\n" + json.dumps(self.KEEPER))
+        prompt = orchestrator.h3_scene(plan)
+        for line in ("<Subject 1> is the keeper in <Picture cast1>:", "<Picture first> is the first frame of [Shot 1].",
+                     "<Picture shot2> is the first frame of [Shot 2].", "<Picture shot3> ([Shot 3] first frame): fully_preserved",
+                     "<Picture end> is the last frame of [Shot 4].", "[Shot 2] At 00:06.000, the shot cuts to wide shot from the side.",
+                     "[Shot 3] At 00:10.000, ", "[Shot 4] At 00:14.000, ", "The shot begins from <Picture shot4>.", "The shot ends on <Picture end>.",
+                     "<Subject 1> (S1), in a low voice, says: <d>[English] Welcome home.</d>", "(appears in [Shot 1], [Shot 2], [Shot 4])",
+                     "one 20-second scene in 4 shots"):
+            self.assertEqual(prompt.count(line), 1, line)
+        self.assertNotIn("the keeper turns", prompt.lower())  # people go by their subject number
+        self.assertNotIn("<Picture end>", orchestrator.h3_scene(plan, ending=False))
+
+    def test_scene_plan_drops_a_bad_box_and_keeps_names_apart(self):
+        for box in (None, [0.1, 0.2], [0.5, 0, 0.4, 1], [0, 0, 1.4, 1], [0, 0, "1", 1], "left"):
+            plan = orchestrator.scene_plan(json.dumps({**self.KEEPER, "cast": [{**self.KEEPER["cast"][0], "box": box}]}))
+            self.assertNotIn("box", plan["cast"][0])
+            self.assertIn("<Subject 1> is the keeper in <Picture first>:", orchestrator.h3_scene(plan))
+        two = {**self.KEEPER, "cast": [self.KEEPER["cast"][0], {"name": "the keeper's son", "look": "a tall boy"}]}
+        two["shots"] = [{**self.KEEPER["shots"][0], "who": ["the keeper", "The keeper's son"], "action": "The keeper waves to the keeper's son."}, *self.KEEPER["shots"][1:]]
+        self.assertIn("<Subject 1> waves to <Subject 2>.", orchestrator.h3_scene(orchestrator.scene_plan(json.dumps(two))))
+        for nothing in ("no json", "{}", '{"shots": []}', '{"shots": [{"seconds": 5}]}'):
+            self.assertEqual(orchestrator.scene_plan(nothing), {})
+
+    def test_scene_problem_and_seconds(self):
+        plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
+        self.assertEqual(orchestrator.scene_problem(plan, 20, 'She says "Welcome home."'), "")
+        self.assertIn("add up to 20 s, not 15", orchestrator.scene_problem(plan, 15, ""))
+        self.assertIn("Farewell", orchestrator.scene_problem(plan, 20, 'She says \u201cFarewell.\u201d'))
+        whole = {**plan, "shots": [{**plan["shots"][0], "seconds": 20}]}
+        self.assertEqual(orchestrator.scene_problem(whole, 20, ""), "")  # no cuts: one shot of the whole length
+        self.assertIn("20 s", orchestrator.scene_problem({**whole, "shots": [{**plan["shots"][0], "seconds": 25}]}, 25, ""))  # longer than one render
+        stranger = {**plan, "shots": [{**plan["shots"][0], "in_view": ["a sailor"]}, *plan["shots"][1:]]}
+        self.assertIn("a sailor", orchestrator.scene_problem(stranger, 20, ""))
+        self.assertEqual(orchestrator.fit_seconds([6, 4, 4, 4], 20), [6, 5, 5, 4])
+        self.assertEqual(orchestrator.fit_seconds([10, 10, 5], 20), [7, 8, 5])
+        self.assertEqual(orchestrator.fit_seconds([1, 9], 10), [2, 8])
+
+    def test_scene_picture_describes_only_what_it_shows(self):
+        plan = orchestrator.scene_plan(json.dumps(self.KEEPER))
+        close = orchestrator.scene_picture(plan, "Soft gouache anime. <lora:style:1>", 3)
+        self.assertTrue(close.startswith("Soft gouache anime. Close-up. The keeper looks out"), close)
+        self.assertTrue(close.endswith("<lora:style:1>"))
+        self.assertEqual(close.count("The keeper is the only person in the picture."), 1)
+        self.assertIn("a cream collar", close)
+        self.assertNotIn("rubber boots", close)  # "shown" replaces the whole look
+        self.assertIn("rubber boots", orchestrator.scene_picture(plan, "x", 1))
+        self.assertIn("There is nobody in the picture.", orchestrator.scene_picture(plan, "x", 4))  # the ending
+
     def test_the_same_background_sound_in_two_shots_is_no_repeated_action(self):
         wind = "A soft steady wind blows across the open snow."
         plan = {"look": "Winter.", "shots": [{"seconds": 5, "action": "The fox trots up to the frozen stream.", "sound": wind},

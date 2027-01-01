@@ -4945,6 +4945,118 @@ def h3_clip(text: str, seconds: int, mode: str) -> str:
             + f"\n\noverall_soundscape: {sound}" * bool(sound) + f"\n\nnon_diegetic_music: {music}" * bool(music))
 
 
+SCENE_SHOT_MIN, SCENE_SHOT_MAX = 2, 10  # seconds, a shot inside a storyboard's one render
+
+
+def scene_plan(text: str) -> dict[str, Any]:
+    """A storyboard writer's reply (STORYBOARD_PLAN's format) as the plan the app keeps, under the shot planner's keys (look, cast,
+    in_view), so h3_shots reads it too. {} without a shot that has an action. A cast member's box stays only when it is one: four
+    fractions of the picture, left < right and top < bottom."""
+    made = plan_json(text)
+    said = lambda d, key: str(d.get(key) or "").strip()
+    listed = lambda d, key: d.get(key) if isinstance(d.get(key), list) else []
+    cast = []
+    for c in listed(made, "cast"):
+        if isinstance(c, dict) and said(c, "name") and said(c, "look"):
+            box = c.get("box")
+            whole = isinstance(box, list) and len(box) == 4 and all(type(v) in (int, float) for v in box) and 0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1
+            cast.append({"name": said(c, "name"), "look": said(c, "look"), "voice": said(c, "voice")} | ({"box": box} if whole else {}))
+    names = {c["name"].lower(): c["name"] for c in cast}
+    called = lambda n: names.get(str(n).strip().lower(), str(n).strip())
+
+    def frame(d: dict[str, Any]) -> dict[str, Any]:
+        shown = d.get("shown") if isinstance(d.get("shown"), dict) else {}
+        return {"in_view": list(dict.fromkeys(called(n) for n in listed(d, "who"))), "camera": said(d, "camera"), "place": said(d, "place"),
+                "shown": {called(n): str(look).strip() for n, look in shown.items() if str(look or "").strip()}}
+    shots = [{"seconds": i["seconds"] if type(i.get("seconds")) is int else 0, **frame(i), "summary": said(i, "summary"), "framing": said(i, "framing"),
+              "action": said(i, "action"), "opening": said(i, "opening"), "sound": said(made, "sound")}
+             for i in listed(made, "shots") if isinstance(i, dict) and said(i, "action")]
+    if not shots:
+        return {}
+    ending = made.get("ending") if isinstance(made.get("ending"), dict) else {}
+    return {"look": said(made, "style"), "music": said(made, "music"), "sound": said(made, "sound"), "cast": cast, "shots": shots,
+            "ending": {**frame(ending), "picture": said(ending, "picture")}}
+
+
+def scene_problem(plan: dict[str, Any], seconds: int, idea: str) -> str:
+    """Why a storyboard's plan should be asked for again ("" when it can be used)."""
+    shots = plan.get("shots") or []
+    if not shots:
+        return "it wasn't the JSON asked for, with at least one shot"
+    wrong, total, names = [], sum(s["seconds"] for s in shots), {c["name"] for c in plan["cast"]}
+    if total != seconds:
+        wrong.append(f"the shots add up to {total} s, not {seconds}")
+    most = VIDEO_MAX_SECONDS if len(shots) == 1 else SCENE_SHOT_MAX  # an idea with no cut is one shot, as long as one render
+    wrong += [f"shot {k} is {s['seconds']} s; a shot is {SCENE_SHOT_MIN} to {most} s" for k, s in enumerate(shots, 1) if not SCENE_SHOT_MIN <= s["seconds"] <= most]
+    wrong += [f"shot {k} shows {n}, who is not in the cast" for k, s in enumerate(shots, 1) for n in s["in_view"] if n not in names]
+    plain = lambda text: re.sub(r"[\W_]+", " ", text).strip().casefold()
+    held = plain(" ".join(s["action"] for s in shots))
+    wrong += [f"the line \"{line.strip()}\" is missing" for line in re.findall(r'["\u201c\u300c]([^"\u201c\u201d\u300c\u300d]+)["\u201d\u300d]', idea) if plain(line) not in held]
+    return "; ".join(wrong)
+
+
+def fit_seconds(lengths: list[int], total: int) -> list[int]:
+    """The shots' seconds made to add up to total, a second at a time, each at least SCENE_SHOT_MIN."""
+    lengths = [max(SCENE_SHOT_MIN, s) for s in lengths]
+    while sum(lengths) != total:
+        k = lengths.index(min(lengths) if sum(lengths) < total else max(lengths))
+        if sum(lengths) > total and lengths[k] <= SCENE_SHOT_MIN:
+            raise WorkflowError(f"the writer planned {len(lengths)} shots, too many for {total} s")
+        lengths[k] += 1 if sum(lengths) < total else -1
+    return lengths
+
+
+def scene_picture(plan: dict[str, Any], look: str, k: int) -> str:
+    """The picture prompt of shot k (from 0) as it opens, or of the ending when k is past the last shot: look's style words, the
+    frame, each person in it once as this framing shows them, and that shot's own place. look's <lora:> tags are kept as they are."""
+    shot = plan["shots"][k] if k < len(plan["shots"]) else plan["ending"]
+    full, cap = {c["name"]: c["look"] for c in plan["cast"]}, lambda text: text[:1].upper() + text[1:]
+    who = [n for n in shot["in_view"] if n in full]
+    alone = "There is nobody in the picture." if not who else f"{cap(who[0])} is the only person in the picture." if len(who) == 1 else ""
+    parts = [LORA_TAG.sub("", look), shot.get("opening") or shot.get("picture") or shot.get("framing") or "", alone,
+             *(f"{cap(n)}: {shot['shown'].get(n) or full[n]}" for n in who), f"Setting: {shot['place']}" if shot["place"] else ""]
+    return " ".join(p.strip().rstrip(".") + "." for p in parts if p.strip()) + "".join(LORA_TAG.findall(look))
+
+
+# The launcher numbers each "<Picture name>" (first, cast1, shot2, end), drops the lines of one past H3's nine references, and rewords the
+# three "first frame"/"begins from" phrases of a picture moved into its shot (VideoGen.ScenePrompt): change them there too
+def h3_scene(plan: dict[str, Any], ending: bool = True) -> str:
+    """A storyboard as one MiniMax H3 prompt in its reference format, every shot in it: each person is a <Subject N>, tied to their own crop
+    of the first frame when they have a box, and each shot's picture is its first frame, pinned on its cut. ending: the last shot runs
+    into its own picture."""
+    cast, shots = plan["cast"], plan["shots"]
+    number = {c["name"]: k for k, c in enumerate(cast, 1)}
+
+    def tag(text: str) -> str:  # people by their subject numbers, a longer name before one inside it
+        for n in sorted(number, key=len, reverse=True):
+            text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", f"<Subject {number[n]}>", text, flags=re.I)
+        return re.sub(r"<Subject (\d+)>((?:,? in [^.<]*?)?,? says: <d>)", r"<Subject \1> (S\1)\2", text)
+    defs = [f"<Subject {k}> is {c['name']} in <Picture {f'cast{k}' if c.get('box') else 'first'}>: {c['look'].rstrip('.')}." for k, c in enumerate(cast, 1)]
+    seen = {c["name"]: ", ".join(f"[Shot {k}]" for k, s in enumerate(shots, 1) if c["name"] in s["in_view"]) for c in cast}
+    kept = [f"<Subject {number[n]}> (appears in {where}): fully_preserved - the face, hair, build and clothes stay the same." for n, where in seen.items() if where]
+
+    def pin(name: str, k: int, what: str) -> str:
+        t = f"<Picture {name}>"
+        defs.append(f"{t} is the {what} of [Shot {k}].")
+        kept.append(f"{t} ([Shot {k}] {what}): fully_preserved - the composition, poses and light of {t} are kept at that moment.")
+        return t
+    body, at = [], 0
+    for k, s in enumerate(shots, 1):
+        t = pin("first" if k == 1 else f"shot{k}", k, "first frame")
+        framing = tag(s["framing"][:1].lower() + s["framing"][1:]).rstrip(".") or "a new framing"
+        text = (f"[Shot {k}] " + ("The scene opens on " if k == 1 else f"At 00:{at:06.3f}, the shot cuts to ") + f"{framing}. The shot begins from {t}. "
+                + (tag(s["place"]).rstrip(".") + ". ") * bool(s["place"]) + tag(s["action"]))
+        at += s["seconds"]
+        if k == len(shots) and ending:
+            text += f" The shot ends on {pin('end', k, 'last frame')}."
+        body.append(" ".join(text.split()))
+    people = " and ".join(f"<Subject {k}>" for k in number.values())
+    return "\n".join(["subject_definitions:", *defs, "", "summary:",
+                      f"[keyframe completion + reference generation] The target video is one {at}-second scene in {len(shots)} shot{'s' * (len(shots) > 1)}{f' with {people}' * bool(people)}.",
+                      "", "retention_analysis:", *kept, "", "detailed_description:", plan["look"].rstrip(".") + ", with fluid motion that never freezes.", *body]
+                     + ["", "overall_soundscape:", plan["sound"]] * bool(plan["sound"]) + ["", "non_diegetic_music:", plan["music"]] * bool(plan["music"]))
+
+
 # ponytail: a fixed list of pose words; a pose said another way gets past it
 LOOK_POSE = re.compile(r"\b(crouch(es|ed|ing)?|kneel(s|ed|ing)?|knelt|stand(s|ing)?|stood|sit(s|ting)?|sat|lying|lean(s|ed|ing)?|"
                        r"run(s|ning)?|walk(s|ed|ing)?|jump(s|ed|ing)?|leap(s|t|ed|ing)?|hold(s|ing)?|held|grip(s|ped|ping)?|"
