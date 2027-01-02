@@ -108,7 +108,7 @@ public partial class MainWindow
             var code = origin.Kind != "chat";
             var agent = CardFor(h.Agent) is not null ? h.Agent : origin.Worker;
             var now = LauncherLogic.HandoffStartsNow(_chatBusy, _chatBusy && CanRunAlongside(code ? _code : _chat, agent),
-                _process is not null || _loadingRole is not null || _localApiLoading || InCall || InRemote || _remote is not null, _chatQueue.Count + _codeQueue.Count);
+                _sendingQueued || _process is not null || _loadingRole is not null || _localApiLoading || InCall || InRemote || _remote is not null, _chatQueue.Count + _codeQueue.Count);
             _handoffQueue.RemoveAt(i);
             if (now && await StartHandoff(origin, h.Title, h.Prompt, agent))
             {
