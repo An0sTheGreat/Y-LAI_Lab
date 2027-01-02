@@ -40,6 +40,8 @@ public partial class MainWindow
         }
     }
 
+    private Action<BoardShot>? _boardPaintingForSmoke; // as a shot's paint runs
+
     // Paint the stills: a shot rewritten while its picture is painted and checked keeps its new words and is painted from them; a fault left after
     // the last try can be sent to the shot's change box.
     private async Task<bool> BoardCheckSmoke(string folder)
@@ -47,14 +49,18 @@ public partial class MainWindow
         static bool Fail(string what) { Console.Error.WriteLine("video-smoke: painting the stills: " + what); return false; }
         var still = Path.Combine(folder, "board.png");
         File.WriteAllBytes(still, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
-        using var plan = System.Text.Json.JsonDocument.Parse("""{"look":"ink","shots":[{"seconds":5,"picture":"one"},{"seconds":5,"picture":"far too close"}],"ending":{"picture":"end"}}""");
+        using var plan = System.Text.Json.JsonDocument.Parse("""{"look":"ink","plan":{},"shots":[{"seconds":5,"picture":"one"},{"seconds":5,"picture":"far too close"}],"ending":{"picture":"end"}}""");
         EnsureBoard();
         ShowBoard(plan.RootElement, "");
         var (shot, paints) = (_board[1], 0);
         _boardPaintForSmoke = () =>
         {
             var s = _sbQueue[0].Shot;
+            _sbJob = _sbQueue[0];
             _sbQueue.RemoveAt(0);
+            MarkBoard();
+            _boardPaintingForSmoke?.Invoke(s);
+            _sbJob = null;
             (s.Still, s.Painted) = (still, BoardKey(s));
             if (s == shot && ++paints == 1)
                 s.Text!.Text = "small and far"; // what a Rewrite does
@@ -75,9 +81,32 @@ public partial class MainWindow
                 return Fail($"Fix this: there {fix is not null}, hidden without a fault {hidden}, shown with one {fix?.Visibility}");
             SmokeClick(fix);
             var ask = SmokeFind<TextBox>(shot.Card, t => t.Tag as string == "StoryboardAsk")!.Text;
-            return ask.Contains("the sphere is cut off; he is too large") && !ask.Contains("Look at this one") || Fail($"Fix this wrote \"{ask}\"");
+            if (!ask.Contains("the sphere is cut off; he is too large") || ask.Contains("Look at this one"))
+                return Fail($"Fix this wrote \"{ask}\"");
+
+            // the shots stay on the page while their pictures are looked at, and the second try says so
+            var (seen, said) = (true, "");
+            paints = 0;
+            _boardCheckForSmoke = s =>
+            {
+                ShowBoardPage(); // as paging or coming back to the tab does
+                seen &= _sbShots.Visibility == Visibility.Visible;
+                return s == shot && paints == 1 ? (["it is near"], "far away") : ([], "");
+            };
+            _boardPaintingForSmoke = s => said += $"{s.State.Text};";
+            await PaintAllAsync([shot]);
+            if (!seen || said != "Painting…;Painting again (try 2 of 3)…;")
+                return Fail($"while checking: shots shown {seen}, states {said}");
+
+            // Cancel during a second try: the picture already there stays with the words it was painted from
+            shot.Text!.Text = "the orb";
+            paints = 1; // past the first, which rewrites it
+            _boardCheckForSmoke = s => (["it is near"], "far away");
+            _boardPaintingForSmoke = _ => _sbStopped = paints == 2;
+            await PaintAllAsync([shot]);
+            return shot.Picture == "the orb" && !BoardStale(shot) || Fail($"cancelled: \"{shot.Picture}\", stale {BoardStale(shot)}");
         }
-        finally { (_boardPaintForSmoke, _boardCheckForSmoke) = (null, null); }
+        finally { (_boardPaintForSmoke, _boardCheckForSmoke, _boardPaintingForSmoke) = (null, null, null); }
     }
 
     internal async Task<bool> VideoSmoke()

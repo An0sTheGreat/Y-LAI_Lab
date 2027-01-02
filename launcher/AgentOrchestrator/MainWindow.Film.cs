@@ -96,58 +96,69 @@ public partial class MainWindow
         var words = todo.ToDictionary(s => s, s => s.Picture);
         var given = new Dictionary<BoardShot, string>(words); // as last asked for here
         var best = new Dictionary<BoardShot, (string Still, string Words, IReadOnlyList<string> Faults)>();
-        for (var round = 0; todo.Count > 0; round++)
+        try
         {
-            foreach (var s in todo)
-                QueueBoard(new BoardJob(s, null, _sbSeed + round));
-            while (_sbPumping)
-                await Task.Delay(250, ct);
-            if (_sbStopped)
-                throw new OperationCanceledException();
-            var painted = todo.Where(s => s.Failed.Length == 0 && File.Exists(s.Still)).ToList();
-            var asked = painted.Where(s => s.Picture == given[s]).ToList();
-            var said = await CheckStillsAsync(asked);
-            if (said.Count == 0 && best.Count > 0 && !_sbStopped) // it could look at the round before: once more
-                said = await CheckStillsAsync(asked);
-            if (_sbStopped)
-                throw new OperationCanceledException();
-            todo = [];
-            foreach (var s in painted)
+            for (var round = 0; todo.Count > 0; round++)
             {
-                if (s.Picture != given[s])
+                foreach (var s in todo)
                 {
-                    words[s] = given[s] = s.Picture;
-                    best.Remove(s);
-                    if (round < StillRepaints)
-                        todo.Add(s);
-                    continue;
+                    s.Try = round;
+                    QueueBoard(new BoardJob(s, null, _sbSeed + round));
                 }
-                var (faults, fix) = said.GetValueOrDefault(s, ([], ""));
-                if (!best.TryGetValue(s, out var b) || said.ContainsKey(s) && faults.Count < b.Faults.Count) // one nobody looked at doesn't take the place of one with known faults
-                    best[s] = (s.Still, s.Picture, faults);
-                if (faults.Count == 0 || round == StillRepaints)
-                    continue;
-                Log($"Storyboard: {BoardName(s)} is painted again: {string.Join("; ", faults)}");
-                s.Text!.Text = given[s] = fix.Length > 0 ? fix : words[s];
-                todo.Add(s);
+                while (_sbPumping)
+                    await Task.Delay(250, ct);
+                if (_sbStopped)
+                    throw new OperationCanceledException();
+                var painted = todo.Where(s => s.Failed.Length == 0 && File.Exists(s.Still)).ToList();
+                var asked = painted.Where(s => s.Picture == given[s]).ToList();
+                var said = await CheckStillsAsync(asked);
+                if (said.Count == 0 && best.Count > 0 && !_sbStopped) // it could look at the round before: once more
+                    said = await CheckStillsAsync(asked);
+                if (_sbStopped)
+                    throw new OperationCanceledException();
+                todo = [];
+                foreach (var s in painted)
+                {
+                    if (s.Picture != given[s])
+                    {
+                        words[s] = given[s] = s.Picture;
+                        best.Remove(s);
+                        if (round < StillRepaints)
+                            todo.Add(s);
+                        continue;
+                    }
+                    var (faults, fix) = said.GetValueOrDefault(s, ([], ""));
+                    if (!best.TryGetValue(s, out var b) || said.ContainsKey(s) && faults.Count < b.Faults.Count) // one nobody looked at doesn't take the place of one with known faults
+                        best[s] = (s.Still, s.Picture, faults);
+                    if (faults.Count == 0 || round == StillRepaints)
+                        continue;
+                    Log($"Storyboard: {BoardName(s)} is painted again: {string.Join("; ", faults)}");
+                    s.Text!.Text = given[s] = fix.Length > 0 ? fix : words[s];
+                    todo.Add(s);
+                }
             }
         }
-        foreach (var (s, b) in best)
+        finally // cancelled too: each keeps its best picture, with the words that one was painted from
         {
-            s.Text!.Text = b.Words;
-            (s.Still, s.Painted) = (b.Still, BoardKey(s));
-            s.Note = b.Faults.Count > 0 ? LookAtThis + string.Join("; ", b.Faults) : s.Note;
-            LoadStill(s);
+            foreach (var (s, b) in best)
+            {
+                if (s.Picture != given[s])
+                    continue; // its words were changed meanwhile
+                s.Text!.Text = b.Words;
+                (s.Still, s.Painted) = (b.Still, BoardKey(s));
+                s.Note = b.Faults.Count > 0 ? LookAtThis + string.Join("; ", b.Faults) : s.Note;
+                LoadStill(s);
+            }
+            foreach (var s in shots)
+                s.Try = 0;
+            MarkBoard();
         }
-        MarkBoard();
     }
 
     // What is seriously wrong with these shots' pictures, and their description reworded to mend it, as the writer's model sees them; nothing for a writer that
     // can't see, or whose look failed: the pictures stand.
     private async Task<Dictionary<BoardShot, (IReadOnlyList<string> Faults, string Fix)>> CheckStillsAsync(IReadOnlyList<BoardShot> shots)
     {
-        if (_boardCheckForSmoke is { } seam)
-            return shots.ToDictionary(s => s, seam);
         var found = new Dictionary<BoardShot, (IReadOnlyList<string>, string)>();
         if (shots.Count == 0 || _sbPlan is null)
             return found;
@@ -156,6 +167,8 @@ public partial class MainWindow
         MarkBoard();
         try
         {
+            if (_boardCheckForSmoke is { } seam)
+                return shots.ToDictionary(s => s, seam);
             var (still, cast) = (_board[0].Still, new JsonArray());
             for (var k = 1; k <= _sbCast.Count; k++)
                 cast.Add(CastPicture(k) is { } face ? ChatCopy(face).DataUrl : "");

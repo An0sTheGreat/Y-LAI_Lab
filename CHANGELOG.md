@@ -6,6 +6,13 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The Storyboard keeps its shots on the page while their pictures are checked. Before, turning the page then hid them.
+- A shot that is painted again because of a fault says so, and which try it is.
+- Cancel during such a repaint keeps the best picture so far, with the words it was painted from.
+- The check no longer repaints a shot for how fire or energy burns, or for a sword that just touches it.
+
 ## 87d3888 — 2027-01-01
 ### Desktop App
 - The Storyboard has a "How it works" button: a short guide to its steps, and to what makes a good video, such as writing "Cut to" where you want a new shot. It opens by itself the first time you go there.

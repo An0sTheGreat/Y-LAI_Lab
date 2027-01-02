@@ -33,6 +33,7 @@ public partial class MainWindow
         public string Prompt = "", Action = "", Summary = "", Picture = "", Still = "", Camera = "", Failed = "";
         public string Painted = ""; // BoardKey as the still was painted
         public bool Own, Setting; // shot 1 on the user's own picture; the camera list is being set by the page, not picked
+        public int Try; // how often its picture was painted again for a fault, while Paint the stills runs
         public bool End; // the picture the video ends on: the card after the last shot, 0 s
         public int[] People = []; // who of the cast is in its picture, by number: painted from their own pictures (ShotPeople)
         public string Note = ""; // what the last paint couldn't do
@@ -77,6 +78,7 @@ public partial class MainWindow
     private readonly List<BoardJob> _sbQueue = [];
     private BoardJob? _sbJob; // the queue's running job
     private bool _sbPumping, _sbWriting, _sbStopped;
+    private bool _sbBlank; // the shots are being written anew: the page hides the old ones (_sbWriting is also a look at their pictures)
     private int _sbPage;
     private string _sbPicture = "", _sbPictureShape = "", _sbVideoPrompt = "";
     private string _sbBoxed = ""; // the picture the plan's boxes around its people were drawn on
@@ -153,7 +155,7 @@ public partial class MainWindow
         Part("long", "Cut more in a busy scene", "Only the start of each shot and the end of the video have a picture. The video model makes up the rest. Allow about 2 seconds for each thing that "
             + "happens; 20 seconds with several big moments works best as 3 or 4 shots.");
         Part("one", "Change one shot", "Say what to change beside it and press Rewrite, or pick another camera. Then press Repaint. The other shots stay as they are.");
-        Part("check", "Blue text beside a picture", "The app looked at the picture, painted it again twice, and something is still off. Press Fix this, then Rewrite and Repaint. If you like the picture, leave it.");
+        Part("check", "Blue text beside a picture", "Paint the stills looks at every picture and paints one with a fault again, up to two times. The text says what is still off. Press Fix this, then Rewrite and Repaint. If you like the picture, leave it.");
         Part("at", "Leave \u201CPicture at\u201D on Start", "The shot then opens on its picture. Pick a later time only for a picture of something that happens in the middle of the shot.");
         Part("people", "Use your own characters", "The people under step 2 are used in every shot. Drop a picture on one to make them look like it.");
         Part("ending", "End where the last shot is", "The ending picture should show the same place as the last shot. When it shows somewhere else, the video jumps to it.");
@@ -440,7 +442,7 @@ public partial class MainWindow
             return; // the page is still being built
         foreach (var s in _board)
         {
-            var running = _sbJob?.Shot == s ? _sbJob.Change is null ? "Painting…" : "Rewriting…" : "";
+            var running = _sbJob?.Shot == s ? _sbJob.Change is not null ? "Rewriting…" : s.Try == 0 ? "Painting…" : $"Painting again (try {s.Try + 1} of {StillRepaints + 1})…" : "";
             var waiting = string.Join(", ", _sbQueue.Select((j, i) => (j, i)).Where(x => x.j.Shot == s).Select(x => $"{(x.j.Change is null ? "paint" : "rewrite")} #{x.i + 1}"));
             s.State.Text = string.Join(" · ", new[] { running, waiting.Length > 0 ? "Queued: " + waiting : "" }.Where(t => t.Length > 0));
             if (s.State.Text.Length == 0)
@@ -448,7 +450,7 @@ public partial class MainWindow
             s.State.Visibility = s.State.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (s.Fix is not null)
                 s.Fix.Visibility = s.State.Text.StartsWith(LookAtThis, StringComparison.Ordinal) ? Visibility.Visible : Visibility.Collapsed;
-            var painting = running == "Painting…";
+            var painting = running.StartsWith("Painting", StringComparison.Ordinal);
             var stale = BoardStale(s);
             s.View.Opacity = painting ? 0.3 : stale ? 0.4 : 1;
             s.Over.Visibility = stale && !painting ? Visibility.Visible : Visibility.Collapsed;
@@ -486,9 +488,9 @@ public partial class MainWindow
         _sbPager.Visibility = pages > 1 ? Visibility.Visible : Visibility.Collapsed;
         _sbRange.Text = $"Shots {_sbPage * 4 + 1}-{Math.Min(_board.Count, _sbPage * 4 + 4)} of {_board.Count}";
         (_sbPrev.IsEnabled, _sbNext.IsEnabled) = (_sbPage > 0, _sbPage < pages - 1);
-        _sbShots.Visibility = _sbWriting ? Visibility.Collapsed : Visibility.Visible;
-        _sbEmpty.Text = _sbWriting ? $"{BoardWriterName} is writing the shots…" : "Your shots appear here.";
-        _sbEmpty.Visibility = _sbWriting || _board.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _sbShots.Visibility = _sbBlank ? Visibility.Collapsed : Visibility.Visible;
+        _sbEmpty.Text = _sbBlank ? $"{BoardWriterName} is writing the shots…" : "Your shots appear here.";
+        _sbEmpty.Visibility = _sbBlank || _board.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void CancelBoard()
@@ -545,7 +547,7 @@ public partial class MainWindow
         if (_sbWriting || _sbPumping)
             return "the board is busy";
         using var cts = new CancellationTokenSource();
-        (_sbCts, _sbWriting) = (cts, true);
+        (_sbCts, _sbWriting, _sbBlank) = (cts, true, true);
         ShowBoardPage();
         MarkBoard();
         try
@@ -569,7 +571,7 @@ public partial class MainWindow
         }
         finally
         {
-            (_sbCts, _sbWriting) = (null, false);
+            (_sbCts, _sbWriting, _sbBlank) = (null, false, false);
             ShowBoardPage();
             MarkBoard();
         }
@@ -1032,7 +1034,7 @@ public partial class MainWindow
         var (before, name) = (s.Still, BoardName(s));
         s.Note = "";
         MarkBoard();
-        _imgStatusTap = (text, _) => _sbStatus.Text = $"{name}: {text}" + (_sbQueue.Count > 0 ? $" · {_sbQueue.Count} waiting" : "");
+        _imgStatusTap = (text, _) => _sbStatus.Text = name + (s.Try > 0 ? $", again to mend a fault (try {s.Try + 1} of {StillRepaints + 1})" : "") + $": {text}" + (_sbQueue.Count > 0 ? $" · {_sbQueue.Count} waiting" : "");
         try
         {
             await FreeGpuForImageAsync(run, ct);
