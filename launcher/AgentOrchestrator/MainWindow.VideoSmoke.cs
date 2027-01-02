@@ -40,6 +40,46 @@ public partial class MainWindow
         }
     }
 
+    // Paint the stills: a shot rewritten while its picture is painted and checked keeps its new words and is painted from them; a fault left after
+    // the last try can be sent to the shot's change box.
+    private async Task<bool> BoardCheckSmoke(string folder)
+    {
+        static bool Fail(string what) { Console.Error.WriteLine("video-smoke: painting the stills: " + what); return false; }
+        var still = Path.Combine(folder, "board.png");
+        File.WriteAllBytes(still, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
+        using var plan = System.Text.Json.JsonDocument.Parse("""{"look":"ink","shots":[{"seconds":5,"picture":"one"},{"seconds":5,"picture":"far too close"}],"ending":{"picture":"end"}}""");
+        EnsureBoard();
+        ShowBoard(plan.RootElement, "");
+        var (shot, paints) = (_board[1], 0);
+        _boardPaintForSmoke = () =>
+        {
+            var s = _sbQueue[0].Shot;
+            _sbQueue.RemoveAt(0);
+            (s.Still, s.Painted) = (still, BoardKey(s));
+            if (s == shot && ++paints == 1)
+                s.Text!.Text = "small and far"; // what a Rewrite does
+            return Task.CompletedTask;
+        };
+        try
+        {
+            _boardCheckForSmoke = s => s == shot && paints == 1 ? (["it is near"], "It is far.") : ([], "");
+            await PaintAllAsync([.. _board]);
+            if (shot.Picture != "small and far" || paints != 2 || BoardStale(shot) || shot.Note.Length > 0)
+                return Fail($"rewritten meanwhile: \"{shot.Picture}\", painted {paints} times, stale {BoardStale(shot)}, note \"{shot.Note}\"");
+
+            var fix = SmokeFind<Button>(shot.Card, b => b.Tag as string == "StoryboardFix");
+            var hidden = fix?.Visibility != Visibility.Visible;
+            _boardCheckForSmoke = s => s == shot ? (["the sphere is cut off", "he is too large"], "") : ([], "");
+            await PaintAllAsync([shot]);
+            if (fix is null || !hidden || fix.Visibility != Visibility.Visible)
+                return Fail($"Fix this: there {fix is not null}, hidden without a fault {hidden}, shown with one {fix?.Visibility}");
+            SmokeClick(fix);
+            var ask = SmokeFind<TextBox>(shot.Card, t => t.Tag as string == "StoryboardAsk")!.Text;
+            return ask.Contains("the sphere is cut off; he is too large") && !ask.Contains("Look at this one") || Fail($"Fix this wrote \"{ask}\"");
+        }
+        finally { (_boardPaintForSmoke, _boardCheckForSmoke) = (null, null); }
+    }
+
     internal async Task<bool> VideoSmoke()
     {
         await Task.Delay(300); // the window's first layout
@@ -376,7 +416,7 @@ public partial class MainWindow
             if (!await VolumeSmoke()) return false;
             if (RealCount() != realBefore)
                 return Fail($"the run changed the real videos folder: {realBefore} -> {RealCount()} files");
-            if (!StoryboardHelpSmoke())
+            if (!StoryboardHelpSmoke() || !await BoardCheckSmoke(folder))
                 return false;
             Console.Error.WriteLine("video-smoke: OK");
             return true;

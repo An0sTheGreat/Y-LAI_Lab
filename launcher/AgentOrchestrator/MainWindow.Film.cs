@@ -10,6 +10,8 @@ namespace AgentOrchestrator;
 // Storyboard tab, to change and send; the one that was there comes back with a button.
 public partial class MainWindow
 {
+    private Func<BoardShot, (IReadOnlyList<string> Faults, string Fix)>? _boardCheckForSmoke; // --video-smoke: a look at the pictures without a model
+    private const string LookAtThis = "Look at this one: "; // a note with the faults a picture still has
     private const int StillRepaints = 2; // times a picture with a serious fault is painted again
     private readonly SemaphoreSlim _filmGate = new(1, 1);
     private bool _filmForChat; // for the chat turn that waits on it: its own model is off the GPU already, so the writer needn't wait for the turn's end
@@ -86,11 +88,13 @@ public partial class MainWindow
     }
 
     // Paints these shots' pictures and has the writer's model look at each: one with a serious fault is painted again with the words that
-    // should mend it, at most StillRepaints times, and the try with the fewest faults stays. Throws OperationCanceledException once Cancel was pressed.
+    // should mend it, at most StillRepaints times, and the try with the fewest faults stays. A shot whose words changed meanwhile (a Rewrite, or
+    // typed) starts over from them. Throws OperationCanceledException once Cancel was pressed.
     private async Task PaintCheckedAsync(IReadOnlyList<BoardShot> shots, CancellationToken ct)
     {
         var todo = shots.ToList();
         var words = todo.ToDictionary(s => s, s => s.Picture);
+        var given = new Dictionary<BoardShot, string>(words); // as last asked for here
         var best = new Dictionary<BoardShot, (string Still, string Words, IReadOnlyList<string> Faults)>();
         for (var round = 0; todo.Count > 0; round++)
         {
@@ -101,21 +105,30 @@ public partial class MainWindow
             if (_sbStopped)
                 throw new OperationCanceledException();
             var painted = todo.Where(s => s.Failed.Length == 0 && File.Exists(s.Still)).ToList();
-            var said = await CheckStillsAsync(painted);
+            var asked = painted.Where(s => s.Picture == given[s]).ToList();
+            var said = await CheckStillsAsync(asked);
             if (said.Count == 0 && best.Count > 0 && !_sbStopped) // it could look at the round before: once more
-                said = await CheckStillsAsync(painted);
+                said = await CheckStillsAsync(asked);
             if (_sbStopped)
                 throw new OperationCanceledException();
             todo = [];
             foreach (var s in painted)
             {
+                if (s.Picture != given[s])
+                {
+                    words[s] = given[s] = s.Picture;
+                    best.Remove(s);
+                    if (round < StillRepaints)
+                        todo.Add(s);
+                    continue;
+                }
                 var (faults, fix) = said.GetValueOrDefault(s, ([], ""));
                 if (!best.TryGetValue(s, out var b) || said.ContainsKey(s) && faults.Count < b.Faults.Count) // one nobody looked at doesn't take the place of one with known faults
                     best[s] = (s.Still, s.Picture, faults);
                 if (faults.Count == 0 || round == StillRepaints)
                     continue;
                 Log($"Storyboard: {BoardName(s)} is painted again: {string.Join("; ", faults)}");
-                s.Text!.Text = $"{words[s]} {fix}".Trim();
+                s.Text!.Text = given[s] = $"{words[s]} {fix}".Trim();
                 todo.Add(s);
             }
         }
@@ -123,7 +136,7 @@ public partial class MainWindow
         {
             s.Text!.Text = b.Words;
             (s.Still, s.Painted) = (b.Still, BoardKey(s));
-            s.Note = b.Faults.Count > 0 ? "Look at this one: " + string.Join("; ", b.Faults) : s.Note;
+            s.Note = b.Faults.Count > 0 ? LookAtThis + string.Join("; ", b.Faults) : s.Note;
             LoadStill(s);
         }
         MarkBoard();
@@ -133,6 +146,8 @@ public partial class MainWindow
     // can't see, or whose look failed: the pictures stand.
     private async Task<Dictionary<BoardShot, (IReadOnlyList<string> Faults, string Fix)>> CheckStillsAsync(IReadOnlyList<BoardShot> shots)
     {
+        if (_boardCheckForSmoke is { } seam)
+            return shots.ToDictionary(s => s, seam);
         var found = new Dictionary<BoardShot, (IReadOnlyList<string>, string)>();
         if (shots.Count == 0 || _sbPlan is null)
             return found;

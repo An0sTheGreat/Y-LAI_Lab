@@ -40,6 +40,7 @@ public partial class MainWindow
         public Border Card = null!, Over = null!;
         public Image View = null!;
         public TextBlock Empty = null!, State = null!;
+        public Button? Fix; // under a note of faults: puts them in the change box
         public ComboBox? CameraBox, AtBox;
         public TextBox? Text;
     }
@@ -152,6 +153,8 @@ public partial class MainWindow
         Part("long", "Cut more in a busy scene", "Only the start of each shot and the end of the video have a picture. The video model makes up the rest. Allow about 2 seconds for each thing that "
             + "happens; 20 seconds with several big moments works best as 3 or 4 shots.");
         Part("one", "Change one shot", "Say what to change beside it and press Rewrite, or pick another camera. Then press Repaint. The other shots stay as they are.");
+        Part("check", "Blue text beside a picture", "The app looked at the picture, painted it again twice, and something is still off. Press Fix this, then Rewrite and Repaint. If you like the picture, leave it.");
+        Part("at", "Leave \u201CPicture at\u201D on Start", "The shot then opens on its picture. Pick a later time only for a picture of something that happens in the middle of the shot.");
         Part("people", "Use your own characters", "The people under step 2 are used in every shot. Drop a picture on one to make them look like it.");
         Part("ending", "End where the last shot is", "The ending picture should show the same place as the last shot. When it shows somewhere else, the video jumps to it.");
         var ok = new Button { Content = "Got it", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(16, 4, 16, 4), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), IsDefault = true };
@@ -443,6 +446,8 @@ public partial class MainWindow
             if (s.State.Text.Length == 0)
                 s.State.Text = s.Failed.Length > 0 ? s.Failed : s.Note;
             s.State.Visibility = s.State.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (s.Fix is not null)
+                s.Fix.Visibility = s.State.Text.StartsWith(LookAtThis, StringComparison.Ordinal) ? Visibility.Visible : Visibility.Collapsed;
             var painting = running == "Painting…";
             var stale = BoardStale(s);
             s.View.Opacity = painting ? 0.3 : stale ? 0.4 : 1;
@@ -747,7 +752,8 @@ public partial class MainWindow
             when.Children.Add(label);
             when.Children.Add(s.AtBox);
         }
-        var picture = BoardRows((star, frame), (GridLength.Auto, when), (GridLength.Auto, s.State), (GridLength.Auto, line));
+        var fixRow = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        var picture = BoardRows((star, frame), (GridLength.Auto, when), (GridLength.Auto, s.State), (GridLength.Auto, fixRow), (GridLength.Auto, line));
 
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = true };
         Grid words;
@@ -787,6 +793,15 @@ public partial class MainWindow
             ask.TextChanged += (_, _) => hint.Visibility = ask.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             var askField = BoardField(ask);
             askField.Margin = new Thickness(0);
+            s.Fix = BoardButton("Fix this", "StoryboardFix", () =>
+            {
+                ask.Text = "Change the picture so it no longer has these faults, with a simpler framing if it needs one: " + s.Note[LookAtThis.Length..];
+                ask.Focus();
+                ask.CaretIndex = ask.Text.Length;
+            });
+            s.Fix.ToolTip = "Puts these faults in the box beside it, to change if you like. Then press Rewrite, and Repaint.";
+            (s.Fix.Margin, s.Fix.Visibility) = (new Thickness(0, 2, 0, 4), Visibility.Collapsed);
+            fixRow.Children.Add(s.Fix);
             void Rewrite()
             {
                 if (BoardEnqueue(s.Index, "rewrite", ask.Text) is null)
@@ -866,6 +881,8 @@ public partial class MainWindow
         Forget(PumpBoardAsync());
     }
 
+    private Func<Task>? _boardPaintForSmoke; // --video-smoke: the waiting paints without an image model
+
     private async Task PumpBoardAsync()
     {
         if (_sbPumping)
@@ -874,7 +891,7 @@ public partial class MainWindow
         try
         {
             while (_sbQueue.Count > 0)
-                await (_sbQueue[0].Change is null ? PaintQueuedAsync() : RewriteQueuedAsync());
+                await (_sbQueue[0].Change is null ? _boardPaintForSmoke?.Invoke() ?? PaintQueuedAsync() : RewriteQueuedAsync());
             if (!_sbStopped)
                 _sbStatus.Text = _board.FirstOrDefault(s => s.Failed.Length > 0) is { } failed ? $"{BoardName(failed)}: {failed.Failed}" : "Queue finished.";
         }

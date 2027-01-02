@@ -10,6 +10,8 @@ sections without the headings show as they are.
 ### Desktop App
 - The Storyboard has a "How it works" button: a short guide to its steps, and to what makes a good video, such as writing "Cut to" where you want a new shot. It opens by itself the first time you go there.
 - Super-handoff can continue the work in a new chat: it asks first, then starts the new chat with the handoff while you stay in this one.
+- A shot you rewrite while the stills are being painted keeps your change. Before, its old description came back.
+- When a picture still has a fault, the blue text beside it has a "Fix this" button that puts the fault in the change box for you.
 
 ## b13c316 — 2027-01-01
 ### Desktop App
