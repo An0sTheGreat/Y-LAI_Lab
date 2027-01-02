@@ -390,6 +390,31 @@ internal static class LauncherLogic
         { return meta; }
     }
 
+    // The owner's latest message asks for super-handoff (/super-handoff, $super-handoff, super-handoff as a word) or for the
+    // work in a new/fresh/separate chat: the app asks "New chat or here?" before sending (MainWindow.AskHandoff).
+    public static bool HandoffAsked(string text) =>
+        Regex.IsMatch(text, @"(?<![\w-])[/$]?super-handoff(?![\w-])", RegexOptions.IgnoreCase)
+        || Regex.IsMatch(text, @"\b(in|to|into|start|hand|do)\b.*?\b(new|fresh|separate)\s+(chat|session)\b", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+
+    // A New chat handoff's turn: the super-handoff skill is added (the engine's note names it), even when Settings turned it off.
+    public static IReadOnlyList<string> HandoffSkills(IReadOnlyList<string> skills, Dictionary<string, object>? handoff, string? skillsRoot = null)
+    {
+        var folder = Path.Combine(skillsRoot ?? AppSettings.SkillsRoot, "super-handoff");
+        return handoff?.GetValueOrDefault("target") as string == "new_chat" && Directory.Exists(folder)
+            && !skills.Contains(folder, StringComparer.OrdinalIgnoreCase) ? [.. skills, folder] : skills;
+    }
+
+    // The engine's serves_privately for an address: this PC (localhost, loopback) or one of the owner's PCs over Tailscale
+    // (*.ts.net, 100.64.0.0/10). Any other address is a hosted model.
+    public static bool ServesPrivately(string url)
+    {
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+            return false;
+        var host = uri.IdnHost.ToLowerInvariant();
+        return uri.IsLoopback || host == "localhost" || host.EndsWith(".ts.net", StringComparison.Ordinal)
+            || System.Net.IPAddress.TryParse(host, out var ip) && System.Net.IPNetwork.Parse("100.64.0.0/10").Contains(ip);
+    }
+
     // worker: the one worker that answers (a built-in role id or a custom worker's Id); it may delegate parts to the others.
     // suggest: after the reply, ask the model for the user's likely next message (the engine's "suggesting"/"suggestion" events).
     // title: ask the answering model for a short conversation title after the reply (a new conversation's first message).
@@ -399,10 +424,11 @@ internal static class LauncherLogic
     // (orchestrator.chat_pc_access: Full access runs commands as the user, either one opens the file tools on every drive).
     public static string BuildChatRequest(string worker, IEnumerable<ChatMessage> messages, Extras? extras = null, bool title = false,
         string effort = "", string summary = "", int summaryCovers = 0, string permissions = "safe", bool fullAccess = false, bool superAccess = false, bool voice = false, bool suggest = false,
-        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null, Dictionary<string, object>? purposeFrom = null, string session = "") =>
+        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null, Dictionary<string, object>? purposeFrom = null, string session = "", Dictionary<string, object>? handoff = null) =>
         JsonSerializer.Serialize(new
         {
             session = session.Length > 0 ? session : null, // the conversation id: the engine names it on each model request (x-session-id)
+            handoff, // super-handoff's answer (MainWindow.AskHandoff): {target: new_chat|here, agent}; absent when not asked
             worker,
             tandem, // the Tandem workflow's pair (Tandem.Request): absent outside it
             role_remote = roleRemote, // agents set to Start with Basalt or Strata: that server's endpoint (MainWindow.RoleRemoteRequest)
@@ -414,7 +440,7 @@ internal static class LauncherLogic
             search = extras is { Search: true } or { Research: true },
             research = extras?.Research ?? false, // Research mode (orchestrator.research_reply): plan, search, read, cited report
             tools = extras?.Tools ?? false,
-            skills = extras?.Skills ?? [],
+            skills = HandoffSkills(extras?.Skills ?? [], handoff),
             images = extras?.Images ?? [],
             vision = extras?.Vision ?? true,
             repeat_guard = extras?.RepeatGuard ?? true, // the engine's repeat guard (orchestrator.REPEAT_GUARD)
@@ -522,10 +548,11 @@ internal static class LauncherLogic
         Extras? extras = null, bool title = false, string effort = "", string summary = "", int summaryCovers = 0,
         string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false,
         IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null, Dictionary<string, object>? purposeFrom = null,
-        Dictionary<string, object>? roleAgents = null) =>
+        Dictionary<string, object>? roleAgents = null, Dictionary<string, object>? handoff = null) =>
         JsonSerializer.Serialize(new
         {
             tandem,
+            handoff, // as in BuildChatRequest
             role_remote = roleRemote,
             role_agents = roleAgents, // the picker's Reviewer/Implementer picks: another agent plays the role (MainWindow.RoleAgentsRequest)
             purpose_from = purposeFrom,
@@ -547,7 +574,7 @@ internal static class LauncherLogic
                 .Prepend(new { path = projectFolder, access = "write" }),
             search = extras?.Search ?? false,
             tools = extras?.Tools ?? false,
-            skills = extras?.Skills ?? [],
+            skills = HandoffSkills(extras?.Skills ?? [], handoff),
             images = extras?.Images ?? [],
             vision = extras?.Vision ?? true,
             repeat_guard = extras?.RepeatGuard ?? true, // the engine's repeat guard (orchestrator.REPEAT_GUARD)
@@ -2539,7 +2566,29 @@ internal static class LauncherLogic
             (bool)withExtras["tools"]! || (string)withExtras["skills"]![0]! != @"Y:\skills\a" || (bool)codeExtras["search"]! || !(bool)codeExtras["tools"]! ||
             (bool)code["tools"]!)
             throw new InvalidOperationException("Request extras failed.");
-        var imageGen = new ImageGenRequest("SDXL 1.0", "sdxl", 1024, 576, true, true);
+        if (new[] { "/super-handoff", "$super-handoff focus on tests", "run super-handoff", "do this in a fresh chat", "hand it off to a new chat please" }.Any(t => !HandoffAsked(t)) ||
+            new[] { "see HANDOFF.md", "/handoff", "a new chat bubble style", "super-handoffs are neat" }.Any(HandoffAsked))
+            throw new InvalidOperationException("The super-handoff trigger failed.");
+        var handoffSkills = Path.Combine(Path.GetTempPath(), $"ao-handoff-skills-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(handoffSkills, "super-handoff"));
+        try
+        {
+            var newChat = new Dictionary<string, object> { ["target"] = "new_chat", ["agent"] = "planner" };
+            var handedOff = JsonNode.Parse(BuildChatRequest("planner", chat, handoff: newChat))!;
+            var codeHandedOff = JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], handoff: newChat))!;
+            var skill = Path.Combine(handoffSkills, "super-handoff");
+            if ((string?)handedOff["handoff"]?["target"] != "new_chat" || (string?)handedOff["handoff"]?["agent"] != "planner" || (string?)codeHandedOff["handoff"]?["target"] != "new_chat" ||
+                single["handoff"] is not null || code["handoff"] is not null || // absent (nulls are left out): the engine reads none
+                HandoffSkills([], newChat, handoffSkills) is not [var added] || added != skill || HandoffSkills([skill], newChat, handoffSkills).Count != 1 ||
+                HandoffSkills([], new() { ["target"] = "here", ["agent"] = "planner" }, handoffSkills).Count != 0 || HandoffSkills([], null, handoffSkills).Count != 0 ||
+                HandoffSkills([], newChat, Path.Combine(handoffSkills, "none")).Count != 0)
+                throw new InvalidOperationException("The handoff request field failed.");
+        }
+        finally { Directory.Delete(handoffSkills, true); }
+        if (!ServesPrivately("http://127.0.0.1:8080/v1") || !ServesPrivately("http://localhost:1/v1") || !ServesPrivately("http://pc.tail0000.ts.net:8782/v1") ||
+            !ServesPrivately("http://100.64.0.9:8782/v1") || ServesPrivately("https://api.example.com/v1") || ServesPrivately("http://100.128.0.1/v1") || ServesPrivately("nonsense"))
+            throw new InvalidOperationException("The hosted model check failed.");
+        var imageGen =new ImageGenRequest("SDXL 1.0", "sdxl", 1024, 576, true, true);
         var chatImage = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], ImageGen: imageGen)))!["image_gen"];
         var codeImage = JsonNode.Parse(BuildCodeRequest("chat", "implementer", chat, @"Y:\app", [], new(false, false, [], ImageGen: imageGen)))!["image_gen"];
         if (single.AsObject().ContainsKey("image_gen") || code.AsObject().ContainsKey("image_gen") || withExtras.AsObject().ContainsKey("image_gen") ||

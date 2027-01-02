@@ -1009,9 +1009,10 @@ public partial class MainWindow
     private void SendChat(QueuedMessage? queued = null)
     {
         var text = queued is null ? ComposeMessage(_chat, ChatInput.Text.Trim()) : ComposeMessage(_chat, queued.Text, queued.Attachments);
-        if (text.Length > 0)
+        Dictionary<string, object>? handoff = null;
+        if (text.Length > 0 && (queued is not null || AskHandoff(_chat, ChatInput.Text, out handoff))) // a queued one was sent already: no question
             Forget(RunTurn(_chat, text, ChatTarget()!.Role, role => ChatRequest(role, text),
-                LauncherLogic.BuildChatStartInfo, "Chat", queued is not null));
+                LauncherLogic.BuildChatStartInfo, "Chat", queued is not null, handoff: handoff));
     }
 
     // The request of a Chat turn: the stored summary stands in for the messages it covers.
@@ -1021,7 +1022,7 @@ public partial class MainWindow
         return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: SaidSoFar(_chatHistory, text)) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
             effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed, grantedTools: _chatConv?.GrantedTools,
-            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom(), session: _chatConv?.Id ?? "");
+            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom(), session: _chatConv?.Id ?? "", handoff: _turnHandoff);
     }
 
     // The user's message as the model gets it: the first one after a picture carries it (ImageGen.TakeLastPicture); a command,
@@ -1040,7 +1041,8 @@ public partial class MainWindow
     // True when the turn completed with a reply.
     // rerun: the same message again after a Pi turn ended on a tool grant (no new bubble; it is in the history once).
     private async Task<bool> RunTurn(Conversation c, string? text, string role, Func<string, string> buildRequest,
-        Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false, bool rerun = false)
+        Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false, bool rerun = false,
+        Dictionary<string, object>? handoff = null) // handoff: AskHandoff's answer, the new turn's (a re-run keeps its turn's)
     {
         var reuse = rerun ? _cur : null; // a re-run goes on in its turn's ChatTurn
         await LocalApiLoadDone();
@@ -1070,7 +1072,7 @@ public partial class MainWindow
         foreach (var reason in skipped)
             Log($"Not written to config.json, so it will not take part: {reason}");
 
-        var t = reuse ?? new ChatTurn(); // only now: a refused send leaves the running turn current
+        var t = reuse ?? new ChatTurn { Handoff = handoff }; // only now: a refused send leaves the running turn current
         Use(t);
         var requestFile = _chatRequestFile = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-chat-{Guid.NewGuid():N}.json");
         var exitCode = -1;

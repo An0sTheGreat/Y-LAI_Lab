@@ -45,6 +45,7 @@ public partial class MainWindow
         public TaskCompletionSource? Suggesting;
         public QueuedMessage? Interruption;
         public bool CodeStartRequested;
+        public Dictionary<string, object>? Handoff; // super-handoff's answer (AskHandoff), sent as the request's handoff; null: not asked
         public bool TurnPicture; // _chatTurnPicture
         public long WaitingAlone; // its picture or video waits for the other replies (WaitAloneAsync): its place in line; 0: not waiting
         // its chat's view while parked off screen (ParkChatTurn)
@@ -206,6 +207,7 @@ public partial class MainWindow
     private TaskCompletionSource? _suggesting { get => _cur.Suggesting; set => _cur.Suggesting = value; }
     private QueuedMessage? _interruption { get => _cur.Interruption; set => _cur.Interruption = value; }
     private bool _codeStartRequested { get => _cur.CodeStartRequested; set => _cur.CodeStartRequested = value; }
+    private Dictionary<string, object>? _turnHandoff => _cur.Handoff;
     private bool _chatTurnPicture { get => _cur.TurnPicture; set => _cur.TurnPicture = value; } // its picture ends the reply: the restore waits (RestoreLater)
     private Conversation? _parked { get => _cur.ParkedView; set => _cur.ParkedView = value; }
     private ConversationStore.Conversation? _parkedConv { get => _cur.ParkedConv; set => _cur.ParkedConv = value; }

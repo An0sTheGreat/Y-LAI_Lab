@@ -129,10 +129,11 @@ public partial class MainWindow
             return Task.FromResult(false);
         _turnImages = [];
         var text = action != "chat" ? null : queued is null ? ComposeMessage(_code, CodeInput.Text.Trim()) : ComposeMessage(_code, queued.Text, queued.Attachments);
-        if (text is { Length: 0 } || !EnsureCodeConversation(project))
-            return Task.FromResult(false);
+        Dictionary<string, object>? handoff = null;
+        if (text is { Length: 0 } || text is not null && queued is null && !AskHandoff(_code, CodeInput.Text, out handoff) || !EnsureCodeConversation(project))
+            return Task.FromResult(false); // Cancel: nothing sent, the message stays in the box
         var (request, startInfo) = CodeTurn(action, text, project);
-        return RunTurn(_code, text, worker ?? CodeTarget()!.Role, request, startInfo, folderless ? "Code (no folder)" : $"Code ({action})", queued is not null);
+        return RunTurn(_code, text, worker ?? CodeTarget()!.Role, request, startInfo, folderless ? "Code (no folder)" : $"Code ({action})", queued is not null, handoff: handoff);
     }
 
     // How a Code turn runs: with no usable folder (none yet, or gone) as a chat (--chat, no folder tools), else in the folder.
@@ -142,7 +143,7 @@ public partial class MainWindow
             {
                 var (said, images) = ForModel(_code, text);
                 return LauncherLogic.BuildChatRequest(role, _code.History.Append(new LauncherLogic.ChatMessage("user", said ?? "")), CurrentExtras(message: SaidSoFar(_code.History, text)) with { Images = images },
-                    title: _code.History.Count == 0, effort: EffortFor(CardFor(role)), summary: _code.Summary ?? "", summaryCovers: _code.SummaryCovers, memoryUsed: _code.MemoryUsed, grantedTools: _codeConv?.GrantedTools, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom(), session: _codeConv?.Id ?? "");
+                    title: _code.History.Count == 0, effort: EffortFor(CardFor(role)), summary: _code.Summary ?? "", summaryCovers: _code.SummaryCovers, memoryUsed: _code.MemoryUsed, grantedTools: _codeConv?.GrantedTools, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom(), session: _codeConv?.Id ?? "", handoff: _turnHandoff);
             }, LauncherLogic.BuildChatStartInfo);
 
     // The request of a Code turn; text null: no user message.
@@ -154,7 +155,7 @@ public partial class MainWindow
             summary: action == "chat" ? _code.Summary ?? "" : "", summaryCovers: action == "chat" ? _code.SummaryCovers : 0, // write_project reads it all
             engine: _settings.CodeEngine, session: _codeConv?.Id ?? "", piHome: LauncherLogic.PiHome, sandboxNetwork: _settings.SandboxNetwork, permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess,
             review: _settings.ReviewEveryTurn, memoryUsed: _code.MemoryUsed,
-            todo: _codeConv?.Todo?.Select(t => (t.State switch { "done" => "[x] ", "doing" => "[-] ", _ => "[ ] " }) + t.Text), grantedTools: _codeConv?.GrantedTools, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom(), roleAgents: RoleAgentsRequest());
+            todo: _codeConv?.Todo?.Select(t => (t.State switch { "done" => "[x] ", "doing" => "[-] ", _ => "[ ] " }) + t.Text), grantedTools: _codeConv?.GrantedTools, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom(), roleAgents: RoleAgentsRequest(), handoff: _turnHandoff);
     }
 
     // A Code turn or run never gets write access to the Agent Orchestrator folder (templates, prompts, orchestrator.py).
