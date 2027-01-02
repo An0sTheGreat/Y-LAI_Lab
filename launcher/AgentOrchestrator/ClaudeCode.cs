@@ -18,9 +18,16 @@ internal static class ClaudeCode
     // the .exe only, as the engine's claude_exe
     public static readonly string Exe = Find();
 
+    // Newer models by their full id (claude --model takes one), listed after the account's own when it doesn't name them
+    private static readonly Model[] Newer = [.. new[] { ("claude-opus-5-6", "Opus 5.6"), ("claude-sonnet-5-6", "Sonnet 5.6") }
+        .Select(m => new Model(m.Item1, m.Item2, [.. Efforts.Select(e => e.Level)]))];
+
     // the CLI's own names until Claude Code has said which models this account has (Refresh); none without Claude Code
     public static IReadOnlyList<Model> Models { get; private set; } = Exe.Length == 0 ? []
-        : [.. new[] { "Opus", "Sonnet", "Haiku", "Fable" }.Select(n => new Model(n.ToLowerInvariant(), n, [.. Efforts.Select(e => e.Level)]))];
+        : WithNewer([.. new[] { "Opus", "Sonnet", "Haiku", "Fable" }.Select(n => new Model(n.ToLowerInvariant(), n, [.. Efforts.Select(e => e.Level)]))]);
+
+    public static IReadOnlyList<Model> WithNewer(IReadOnlyList<Model> models) =>
+        [.. models, .. Newer.Where(n => !models.Any(m => m.Id == n.Id || m.Name == n.Name))];
 
     private static Task? _asked;
 
@@ -51,7 +58,7 @@ internal static class ClaudeCode
                 while (await claude.StandardOutput.ReadLineAsync(limit.Token) is { } line)
                     if (ReadModels(line) is { Count: > 0 } models)
                     {
-                        Models = models;
+                        Models = WithNewer(models);
                         break;
                     }
             }

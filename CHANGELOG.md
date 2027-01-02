@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The Storyboard's Writer and the Video tab's Shot planner list Claude Opus 5.6 and Sonnet 5.6.
+
 ## a9d6141 — 2027-01-01
 ### Desktop App
 - The local API for your apps can now use an agent set to Start with Basalt or Strata: requests go to that server while it runs, and say to start it in the app when it doesn't.
