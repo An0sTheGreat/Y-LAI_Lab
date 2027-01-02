@@ -606,7 +606,7 @@ public partial class MainWindow
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
         cancel.Click += (_, _) => dialog!.Close();
         buttons.Children.Add(cancel);
-        foreach (var (label, value) in bodyAnswers ? [] : options.Reverse())
+        foreach (var (label, value) in bodyAnswers ? [] : options.Reverse().Where(o => o.Value != "cancel")) // a "cancel" option: for the phone, which has no Cancel of its own
         {
             var button = new Button { Content = label, Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), IsDefault = value == options[0].Value };
             if (button.IsDefault)

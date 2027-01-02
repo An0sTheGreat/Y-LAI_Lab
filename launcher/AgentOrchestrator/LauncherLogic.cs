@@ -393,16 +393,18 @@ internal static class LauncherLogic
     // The owner's latest message asks for super-handoff (/super-handoff, $super-handoff, super-handoff as a word) or for the
     // work in a new/fresh/separate chat: the app asks "New chat or here?" before sending (MainWindow.AskHandoff).
     public static bool HandoffAsked(string text) =>
-        Regex.IsMatch(text, @"(?<![\w-])[/$]?super-handoff(?![\w-])", RegexOptions.IgnoreCase)
-        || Regex.IsMatch(text, @"\b(in|to|into|start|hand|do)\b.*?\b(new|fresh|separate)\s+(chat|session)\b", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        Regex.IsMatch(text, @"(?:(?<!\S)[/$]|(?<![\w/\\$-]))super-handoff(?![\w/\\-])", RegexOptions.IgnoreCase) // a command's / or $ only at a word's start: not a path
+        || Regex.IsMatch(text, @"\b(in|into|to)\s+(a\s+)?(new|fresh|separate)\s+(chat|session)\b", RegexOptions.IgnoreCase); // "to the new chat button": the app's UI, not a request
 
     // A New chat handoff's turn: the super-handoff skill is added (the engine's note names it), even when Settings turned it off.
-    public static IReadOnlyList<string> HandoffSkills(IReadOnlyList<string> skills, Dictionary<string, object>? handoff, string? skillsRoot = null)
+    public static IReadOnlyList<string> HandoffSkills(IReadOnlyList<string> skills, Dictionary<string, object>? handoff)
     {
-        var folder = Path.Combine(skillsRoot ?? AppSettings.SkillsRoot, "super-handoff");
+        var folder = Path.Combine(HandoffSkillsRoot ?? AppSettings.SkillsRoot, "super-handoff");
         return handoff?.GetValueOrDefault("target") as string == "new_chat" && Directory.Exists(folder)
             && !skills.Contains(folder, StringComparer.OrdinalIgnoreCase) ? [.. skills, folder] : skills;
     }
+
+    internal static string? HandoffSkillsRoot; // the self-test's skills folder in place of AppSettings.SkillsRoot
 
     // The engine's serves_privately for an address: this PC (localhost, loopback) or one of the owner's PCs over Tailscale
     // (*.ts.net, 100.64.0.0/10). Any other address is a hosted model.
@@ -2567,28 +2569,37 @@ internal static class LauncherLogic
             (bool)code["tools"]!)
             throw new InvalidOperationException("Request extras failed.");
         if (new[] { "/super-handoff", "$super-handoff focus on tests", "run super-handoff", "do this in a fresh chat", "hand it off to a new chat please" }.Any(t => !HandoffAsked(t)) ||
-            new[] { "see HANDOFF.md", "/handoff", "a new chat bubble style", "super-handoffs are neat" }.Any(HandoffAsked))
+            new[] { "see HANDOFF.md", "/handoff", "a new chat bubble style", "super-handoffs are neat", "Add a keyboard shortcut to the new chat button",
+                "I want to rename the new session dialog", "fix the typo in skills/super-handoff/SKILL.md", @"open skills\super-handoff\SKILL.md" }.Any(HandoffAsked))
             throw new InvalidOperationException("The super-handoff trigger failed.");
         var handoffSkills = Path.Combine(Path.GetTempPath(), $"ao-handoff-skills-{Guid.NewGuid():N}");
         Directory.CreateDirectory(Path.Combine(handoffSkills, "super-handoff"));
+        HandoffSkillsRoot = handoffSkills;
         try
         {
             var newChat = new Dictionary<string, object> { ["target"] = "new_chat", ["agent"] = "planner" };
             var handedOff = JsonNode.Parse(BuildChatRequest("planner", chat, handoff: newChat))!;
             var codeHandedOff = JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], handoff: newChat))!;
             var skill = Path.Combine(handoffSkills, "super-handoff");
-            if ((string?)handedOff["handoff"]?["target"] != "new_chat" || (string?)handedOff["handoff"]?["agent"] != "planner" || (string?)codeHandedOff["handoff"]?["target"] != "new_chat" ||
+            if (handedOff["skills"]!.AsArray().Select(n => (string?)n).SingleOrDefault() != skill || codeHandedOff["skills"]!.AsArray().Select(n => (string?)n).SingleOrDefault() != skill ||
+                (string?)handedOff["handoff"]?["target"] != "new_chat" || (string?)handedOff["handoff"]?["agent"] != "planner" || (string?)codeHandedOff["handoff"]?["target"] != "new_chat" ||
                 single["handoff"] is not null || code["handoff"] is not null || // absent (nulls are left out): the engine reads none
-                HandoffSkills([], newChat, handoffSkills) is not [var added] || added != skill || HandoffSkills([skill], newChat, handoffSkills).Count != 1 ||
-                HandoffSkills([], new() { ["target"] = "here", ["agent"] = "planner" }, handoffSkills).Count != 0 || HandoffSkills([], null, handoffSkills).Count != 0 ||
-                HandoffSkills([], newChat, Path.Combine(handoffSkills, "none")).Count != 0)
+                HandoffSkills([skill.ToUpperInvariant()], newChat).Count != 1 ||
+                HandoffSkills([], new() { ["target"] = "here", ["agent"] = "planner" }).Count != 0 || HandoffSkills([], null).Count != 0)
                 throw new InvalidOperationException("The handoff request field failed.");
         }
-        finally { Directory.Delete(handoffSkills, true); }
+        finally { HandoffSkillsRoot = null; Directory.Delete(handoffSkills, true); }
+        HandoffSkillsRoot = Path.Combine(Path.GetTempPath(), $"ao-handoff-none-{Guid.NewGuid():N}"); // no super-handoff folder: nothing added
+        try
+        {
+            if (HandoffSkills([], new() { ["target"] = "new_chat", ["agent"] = "planner" }).Count != 0)
+                throw new InvalidOperationException("The handoff skill was added without its folder.");
+        }
+        finally { HandoffSkillsRoot = null; }
         if (!ServesPrivately("http://127.0.0.1:8080/v1") || !ServesPrivately("http://localhost:1/v1") || !ServesPrivately("http://pc.tail0000.ts.net:8782/v1") ||
             !ServesPrivately("http://100.64.0.9:8782/v1") || ServesPrivately("https://api.example.com/v1") || ServesPrivately("http://100.128.0.1/v1") || ServesPrivately("nonsense"))
             throw new InvalidOperationException("The hosted model check failed.");
-        var imageGen =new ImageGenRequest("SDXL 1.0", "sdxl", 1024, 576, true, true);
+        var imageGen = new ImageGenRequest("SDXL 1.0", "sdxl", 1024, 576, true, true);
         var chatImage = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], ImageGen: imageGen)))!["image_gen"];
         var codeImage = JsonNode.Parse(BuildCodeRequest("chat", "implementer", chat, @"Y:\app", [], new(false, false, [], ImageGen: imageGen)))!["image_gen"];
         if (single.AsObject().ContainsKey("image_gen") || code.AsObject().ContainsKey("image_gen") || withExtras.AsObject().ContainsKey("image_gen") ||

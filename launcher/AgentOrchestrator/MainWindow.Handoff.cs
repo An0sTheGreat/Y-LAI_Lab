@@ -35,9 +35,9 @@ public partial class MainWindow
         body.Children.Add(hosted);
         _choiceBody = body;
         var answer = Choose(remote: c.IsCode ? _codeConv?.Id : _chatConv?.Id, "Start this in a new chat?",
-            $"Write the handoff and start it in a new chat with {ChatName(CardFor(current), current)}, or write it here?",
-            ("New chat", "new"), ("Here", "here")); // Choose's own Cancel (and closing it) answers null
-        if (answer is null)
+            $"Write the handoff and start it in a new chat with {ChatName(CardFor(current), current)}{(HostedAgent(current) ? " (hosted: the handoff leaves this PC)" : "")}, or write it here?",
+            ("New chat", "new"), ("Here", "here"), ("Cancel", "cancel")); // the PC shows Choose's own Cancel; the phone gets this one
+        if (answer is null or "cancel")
             return false;
         handoff = new() { ["target"] = answer == "new" ? "new_chat" : "here", ["agent"] = answer == "new" ? Picked() : current };
         return true;
