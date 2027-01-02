@@ -188,9 +188,9 @@ public partial class MainWindow
     {
         if (card is null)
             return ([], null);
-        // a worker on Basalt: the pack it runs (or will start) carries its own template, or Basalt renders the model's format in
-        // code (Basalt.CodeEfforts); Off is reasoning_effort "none" there
-        var pack = BasaltWorker(card.Role) ? new[] { _basaltPack, _settings.BasaltPack }.FirstOrDefault(p => p.Length > 0) : null;
+        // a worker on Basalt: the pack it starts (its own Start with pack, else the running or default one) carries its own
+        // template, or Basalt renders the model's format in code (Basalt.CodeEfforts); Off is reasoning_effort "none" there
+        var pack = BasaltWorker(card.Role) ? new[] { StartOf(card.Role)?.Basalt?.Pack ?? "", _basaltPack, _settings.BasaltPack }.FirstOrDefault(p => p.Length > 0) : null;
         if (pack is not null && Basalt.PackTemplate(pack) is null && Basalt.CodeEfforts(Basalt.PackArch(pack)) is { } code)
             return code;
         if (pack is not null && Basalt.PackTemplate(pack) is { } packTemplate)

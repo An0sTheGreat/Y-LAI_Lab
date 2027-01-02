@@ -502,10 +502,13 @@ internal static class LauncherLogic
     }
 
     // The local API (MainWindow.LocalApi.cs): the engine makes one role's worker ready and prints its target as JSON; onlyLoaded: never load.
-    public static ProcessStartInfo BuildApiTargetStartInfo(string python, string workflowRoot, string folder, string role, bool onlyLoaded)
+    // roleRemote: the agents set to Start with Basalt or Strata (MainWindow.RoleRemoteRequest, as JSON), so the engine sends such a
+    // worker to that server instead of reading its own model settings.
+    public static ProcessStartInfo BuildApiTargetStartInfo(string python, string workflowRoot, string folder, string role, bool onlyLoaded, string? roleRemote = null)
     {
         var info = NewStartInfo(python, workflowRoot);
-        foreach (var arg in new[] { "--project", folder, "--api-target", role }.Concat(onlyLoaded ? ["--only-loaded"] : Array.Empty<string>()))
+        foreach (var arg in new[] { "--project", folder, "--api-target", role }.Concat(onlyLoaded ? ["--only-loaded"] : Array.Empty<string>())
+                     .Concat(roleRemote is { Length: > 0 } ? ["--role-remote", roleRemote] : Array.Empty<string>()))
             info.ArgumentList.Add(arg);
         return info;
     }
@@ -2433,6 +2436,10 @@ internal static class LauncherLogic
         if (targetArgs.IndexOf("--api-target") < 0 || targetArgs[targetArgs.IndexOf("--api-target") + 1] != "planner" || !targetArgs.Contains("--only-loaded") ||
             targetArgs[targetArgs.IndexOf("--project") + 1] != @"Y:\p" || BuildApiTargetStartInfo("python.exe", root, @"Y:\p", "planner", false).ArgumentList.Contains("--only-loaded"))
             throw new InvalidOperationException("The local API's target must pass the role, the folder and --only-loaded only when asked.");
+        var remoteArgs = BuildApiTargetStartInfo("python.exe", root, @"Y:\p", "w1", false, """{"w1":{"base_url":"http://127.0.0.1:8090/v1"}}""").ArgumentList;
+        if (remoteArgs.IndexOf("--role-remote") < 0 || remoteArgs[remoteArgs.IndexOf("--role-remote") + 1] != """{"w1":{"base_url":"http://127.0.0.1:8090/v1"}}"""
+            || targetArgs.Contains("--role-remote") || BuildApiTargetStartInfo("python.exe", root, @"Y:\p", "w1", false, "").ArgumentList.Contains("--role-remote"))
+            throw new InvalidOperationException("The local API's target must pass the Start with servers when there are any.");
 
         var chatInfo = BuildChatStartInfo("python.exe", root, @"Y:\Example Project", @"Y:\req.json");
         var chatArgs = chatInfo.ArgumentList;

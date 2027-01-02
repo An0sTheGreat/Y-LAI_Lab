@@ -300,6 +300,34 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(result["defaults"]["chat_template_kwargs"], {"enable_thinking": True})
         self.assertNotIn("enable_thinking", result["defaults"])
 
+    def test_api_target_sends_a_start_with_worker_to_its_server(self):
+        # a Basalt card's own config has an auto_load with no model_path: without role_remote the engine read it and crashed
+        config = {"roles": {"planner": {"base_url": "https://openrouter.ai/api/v1", "model": "m/x"}},
+                  "custom_workers": [{"id": "w1", "title": "Basalt | M", "kind": "specialist", "description": "d", "system_prompt": "",
+                                      "base_url": "http://127.0.0.1:8899/v1", "expected_model_contains": "M", "auto_load": {"max_seq_length": 32768},
+                                      "sampling": {"temperature": 0.7}}]}
+        remote = {"w1": {"base_url": "http://127.0.0.1:8090/v1", "model": "M v1", "api_key_env": "BASALT_API_KEY",
+                         "timeout_seconds": 600, "send_extra_body": True, "server": "basalt"}}
+        asked = []
+        def listing(client, method, route, body=None):
+            asked.append((client.base_url, route))
+            return {"data": [{"id": "M v1"}]}
+        with patch.dict(os.environ, {"BASALT_API_KEY": "bk-secret"}), patch.object(orchestrator.ApiClient, "_request", listing), \
+                patch.object(orchestrator, "llama_ensure", lambda *a: self.fail("must not load")), contextlib.redirect_stdout(io.StringIO()):
+            result = orchestrator.api_target(config, "w1", False, remote)
+        self.assertEqual((result["base_url"], result["model"], result["key_env"]), ("http://127.0.0.1:8090/v1", "M v1", "BASALT_API_KEY"))
+        self.assertEqual(result["defaults"]["temperature"], 0.7)
+        self.assertEqual(asked, [("http://127.0.0.1:8090/v1", "/models")])
+        self.assertNotIn("bk-secret", json.dumps(result))
+        def down(client, method, route, body=None):
+            raise orchestrator.WorkflowError("connection refused")
+        with patch.dict(os.environ, {"BASALT_API_KEY": "bk-secret"}), patch.object(orchestrator.ApiClient, "_request", down), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(orchestrator.WorkflowError) as caught:
+                orchestrator.api_target(config, "w1", False, remote)
+        self.assertIn("Basalt | M is not running: start it in Y-LAI Lab", str(caught.exception))
+        self.assertFalse(str(caught.exception).startswith("busy:"))
+
     def test_api_target_only_loaded_refuses_to_load(self):
         role = {"auto_load": {"model_path": "m.gguf"}}
         def fail(*_):

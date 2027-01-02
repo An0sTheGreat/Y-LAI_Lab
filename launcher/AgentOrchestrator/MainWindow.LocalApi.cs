@@ -274,7 +274,8 @@ public partial class MainWindow
                     throw new InvalidOperationException("The engine folder is not set");
                 var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
                 temp = prepared.IsTemp ? prepared.Path : null;
-                var info = LauncherLogic.BuildApiTargetStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, role, busy);
+                var info = LauncherLogic.BuildApiTargetStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, role, busy,
+                    RoleRemoteRequest() is { } remote ? JsonSerializer.Serialize(remote) : null); // a Basalt or Strata card goes to that server, as in a chat
                 free = !busy && autoLoad;
                 ApplyRuntime(info);
                 return (busy, (System.Diagnostics.ProcessStartInfo?)info);

@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The local API for your apps can now use an agent set to Start with Basalt or Strata: requests go to that server while it runs, and say to start it in the app when it doesn't.
+- The chat box shows a Basalt agent's own effort levels (such as Mistral 5 Nano's) before its model is loaded.
+
 ## d4b4338 — 2027-01-01
 ### Desktop App
 - A film started from a chat has the whole graphics card: the model that plans its shots now leaves before the render, so the film starts and the chat answers sooner.

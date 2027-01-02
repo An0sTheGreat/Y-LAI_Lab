@@ -8836,6 +8836,8 @@ def _run() -> int:
     parser.add_argument("--storyboard", type=Path, help="The Storyboard tab: a JSON request (worker, idea, look, seconds, "
                         "has_picture, picture, or revise, check or recast); prints the plan as the last line and leaves the model loaded")
     parser.add_argument("--only-loaded", action="store_true", help="With --api-target: fail with 'busy:' instead of loading a local model")
+    parser.add_argument("--role-remote", help="With --api-target: the agents set to Start with Basalt or Strata, as a chat request's "
+                        "role_remote (JSON)")
     args = parser.parse_args()
     if args.unload_local:
         llama_stop()
@@ -8868,7 +8870,8 @@ def _run() -> int:
         return 0
     if args.api_target:
         CHAT_MODE = True  # the model stays loaded
-        print(json.dumps(api_target(json.loads(load_text(args.project.resolve() / "config.json")), args.api_target, args.only_loaded)))
+        print(json.dumps(api_target(json.loads(load_text(args.project.resolve() / "config.json")), args.api_target, args.only_loaded,
+                                    json.loads(args.role_remote) if args.role_remote else None)))
         return 0
     PROJECT_ROOT_ARG = args.project.resolve()
     EVENTS = args.events
@@ -9015,11 +9018,20 @@ def load_role(config: dict[str, Any], role: str) -> int:
     return 0
 
 
-def api_target(config: dict[str, Any], role: str, only_loaded: bool) -> dict[str, Any]:
+def api_target(config: dict[str, Any], role: str, only_loaded: bool, role_remote: dict[str, Any] | None = None) -> dict[str, Any]:
     """Where the local API forwards a request for this role: the worker made ready (a local model loaded, unless only_loaded
-    and none serves it: "busy"), its base URL, model, the NAME of its key variable (never the key) and its request defaults."""
+    and none serves it: "busy"), its base URL, model, the NAME of its key variable (never the key) and its request defaults.
+    role_remote: the launcher's agents set to Start with Basalt or Strata (as a chat request's); such a worker goes to that
+    server, which the app starts, so one that does not answer is reported rather than loaded here."""
     custom_workers(config, warn=True)
+    if role_remote:
+        load_tandem({"role_remote": role_remote})
     client, sampling = role_settings(config, role)
+    if not client.llama_port and any(client.base_url == str(r.get("base_url") or "") for r in ROLE_REMOTE.values()):
+        try:
+            client._request("GET", "/models")
+        except (WorkflowError, OSError) as exc:
+            raise WorkflowError(f"{client.title or role} is not running: start it in Y-LAI Lab, then retry ({exc})") from exc
     if client.llama_port and only_loaded:
         port = llama_serving(client, role, touch=False)
         if port is None:
