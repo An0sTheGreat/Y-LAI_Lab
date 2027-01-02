@@ -7822,6 +7822,7 @@ def asked_to_start(request: dict[str, Any]) -> bool:
 
 
 HANDOFF_PROMPT_LIMIT = 16000
+HANDOFF_SENT: list[bool] = []  # this turn's start_chat call: a lead rerun (Review every turn) cannot send another (main clears it)
 START_CHAT_TOOL = function_tool("start_chat", "Send the super-handoff prompt to a new chat, which starts once this reply ends. Only "
                                 "available when the user chose to continue in a new chat; call it once.",
                                 {"title": {"type": "string"}, "prompt": {"type": "string"}}, ["prompt"])
@@ -7831,7 +7832,7 @@ def strip_fence(text: str) -> str:
     """`text` stripped, without an outer markdown code fence (```lang ... ```) around all of it."""
     lines = str(text or "").strip().splitlines()
     if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
-        return "\n".join(lines[1:-1])
+        return "\n".join(lines[1:-1]).strip()
     return "\n".join(lines)
 
 
@@ -7842,17 +7843,16 @@ def handoff_extras(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[
     handoff = request.get("handoff") if isinstance(request.get("handoff"), dict) else {}
     if handoff.get("target") != "new_chat":
         return [], {}, ""
-    sent = []
 
     def start_chat(prompt: str = "", title: str = "") -> str:
-        if sent:
+        if HANDOFF_SENT:
             raise WorkflowError("start_chat was already called; this turn's handoff is sent")
         prompt = strip_fence(prompt)
         if not prompt:
             raise WorkflowError("the prompt is empty")
         if len(prompt) > HANDOFF_PROMPT_LIMIT:
             raise WorkflowError(f"the prompt is over {HANDOFF_PROMPT_LIMIT} characters; shorten it")
-        sent.append(True)
+        HANDOFF_SENT.append(True)
         emit("chat_handoff", title=str(title or "").strip(), prompt=prompt, agent=str(handoff.get("agent") or ""))
         return "Sent to a new chat: it starts after this reply. Tell the user in one sentence and stop."
 
@@ -8937,6 +8937,7 @@ def _run() -> int:
         finally:
             GRANTED_TOOLS.clear()  # one process runs one turn; a test process runs many
             REFUSED_TOOLS.clear()
+            HANDOFF_SENT.clear()
     if args.learn:
         return run_learn(json.loads(load_text(project_root / "config.json") or "{}"), args.learn, args.import_sets)
     if args.learn_calibrate:

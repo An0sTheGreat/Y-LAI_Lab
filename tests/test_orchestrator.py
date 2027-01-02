@@ -3091,13 +3091,15 @@ class ChatTests(unittest.TestCase):
 
     def test_start_chat_refuses_an_empty_long_or_second_prompt(self):
         handoff = {"target": "new_chat", "agent": "planner"}
-        replies = {"planner": [tool_call("start_chat", title="T", prompt="  "), tool_call("start_chat", title="T", prompt="x" * 16001),
+        replies = {"planner": [tool_call("start_chat", title="T", prompt="  "), tool_call("start_chat", title="T", prompt="```markdown\n   \n```"),
+                               tool_call("start_chat", title="T", prompt="x" * 16001),
                                tool_call("start_chat", title="T", prompt="one"), tool_call("start_chat", title="T", prompt="two"), "Sent."]}
         _, _, events, *_ = self.chat({"messages": self.MSGS, "handoff": handoff}, replies)
         results = [d["result"] for e, d in events if e == "tool" and d.get("name") == "start_chat"]
         self.assertIn("empty", results[0])
-        self.assertIn("over 16000 characters", results[1])
-        self.assertIn("already called", results[3])
+        self.assertIn("empty", results[1])  # a fence with only whitespace inside
+        self.assertIn("over 16000 characters", results[2])
+        self.assertIn("already called", results[4])
         self.assertEqual([d["prompt"] for e, d in events if e == "chat_handoff"], ["one"])
 
     def test_ponytail_chat_only_for_coding_purposes(self):
@@ -5280,6 +5282,17 @@ class CodeTests(unittest.TestCase):
         self.assertIn("start_chat", names["planner"])
         self.assertIn("implementer", names)
         self.assertNotIn("start_chat", names["implementer"])
+
+    def test_start_chat_sends_once_across_a_review_fix_round(self):
+        # Review every turn reruns the lead on FAIL; its start_chat still sends only one handoff per turn
+        replies = {"planner": [tool_call("start_chat", title="T", prompt="one"), "Sent.",
+                               tool_call("start_chat", title="T", prompt="two"), "Sent again."],
+                   "reviewer": ["VERDICT: FAIL\nx", "VERDICT: PASS\nok"]}
+        code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS, "review": True,
+                                          "handoff": {"target": "new_chat", "agent": "planner"}}, replies)
+        self.assertEqual(code, 0)
+        self.assertEqual([d["prompt"] for e, d in events if e == "chat_handoff"], ["one"])
+        self.assertIn("already called", [d["result"] for e, d in events if e == "tool" and d.get("name") == "start_chat"][-1])
 
     def test_a_background_command_keeps_running_until_stopped(self):
         # a dev server: the reply comes with its first output while it keeps running; stop_background ends it (engine exit)
