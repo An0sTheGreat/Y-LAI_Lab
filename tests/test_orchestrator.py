@@ -3088,6 +3088,10 @@ class ChatTests(unittest.TestCase):
             _, log, events, *_ = self.chat(request, {"planner": ["ok"]})
             self.assertNotIn("start_chat", {t["function"]["name"] for t in log[0]["tools"] or []}, request)
             self.assertNotIn("chat_handoff", [e for e, _ in events])
+        # a wrapper line before the fence goes with it; a code block inside the handoff stays; a heading then a code block is kept as is
+        self.assertEqual(orchestrator.strip_fence("Here is the handoff:\n```markdown\n# Task\n```sh\nnpm test\n```\nDo X\n```\nGood luck."),
+                         "# Task\n```sh\nnpm test\n```\nDo X")
+        self.assertEqual(orchestrator.strip_fence("# Task\n```\nnpm test\n```"), "# Task\n```\nnpm test\n```")
 
     def test_start_chat_refuses_an_empty_long_or_second_prompt(self):
         handoff = {"target": "new_chat", "agent": "planner"}
