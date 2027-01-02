@@ -84,6 +84,10 @@ internal static class LauncherLogic
             history[i] = history[i] with { Notes = [.. history[i].Notes ?? [], note] };
     }
 
+    // A queued handoff starts now: no reply running (or one it can run alongside), no other work holding the models, and
+    // nothing queued in the views (their queued messages go first: opening the new chat would put them back in the input).
+    public static bool HandoffStartsNow(bool busy, bool alongside, bool otherWork, int queued) => (!busy || alongside) && !otherWork && queued == 0;
+
     // A handoff's new chat title: start_chat's title, else the prompt's first heading (or line), else "Handoff".
     public static string HandoffTitle(string title, string prompt)
     {
@@ -2607,6 +2611,9 @@ internal static class LauncherLogic
             || HandoffTitle("", "  first line\nsecond") != "first line" || HandoffTitle("", " \n ") != "Handoff" || HandoffTitle(new string('x', 80), "").Length != 61
             || JsonNode.Parse(BuildChatRequest("implementer", noted))!["messages"]!.ToJsonString().Contains("n1"))
             throw new InvalidOperationException("The handoff notes or title failed.");
+        if (!HandoffStartsNow(false, false, false, 0) || !HandoffStartsNow(true, true, false, 0) || HandoffStartsNow(false, false, false, 1)
+            || HandoffStartsNow(true, false, false, 0) || HandoffStartsNow(false, false, true, 0))
+            throw new InvalidOperationException("The handoff start check failed.");
         var handoffSkills = Path.Combine(Path.GetTempPath(), $"ao-handoff-skills-{Guid.NewGuid():N}");
         Directory.CreateDirectory(Path.Combine(handoffSkills, "super-handoff"));
         HandoffSkillsRoot = handoffSkills;

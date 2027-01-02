@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace AgentOrchestrator;
 
@@ -79,10 +80,21 @@ public partial class MainWindow
         }
         _cur.HandoffEvent = null; // acted on once
         if (_handoffQueue.Count > 0)
-            Dispatcher.BeginInvoke(StartQueuedHandoffs);
+            Dispatcher.InvokeAsync(() => Forget(StartQueuedHandoffs()), DispatcherPriority.ContextIdle); // below AfterTurn's SendQueued (Background)
     }
 
-    private void StartQueuedHandoffs()
+    private bool _handoffStarting; // one pass at a time: a start waits for its request (StartHandoff)
+
+    private async Task StartQueuedHandoffs()
+    {
+        if (_handoffStarting)
+            return;
+        _handoffStarting = true;
+        try { await StartQueuedHandoffsOnce(); }
+        finally { _handoffStarting = false; }
+    }
+
+    private async Task StartQueuedHandoffsOnce()
     {
         for (var i = 0; i < _handoffQueue.Count; i++)
         {
@@ -95,24 +107,26 @@ public partial class MainWindow
             }
             var code = origin.Kind != "chat";
             var agent = CardFor(h.Agent) is not null ? h.Agent : origin.Worker;
-            if (_chatBusy && !CanRunAlongside(code ? _code : _chat, agent) || _process is not null || _loadingRole is not null || _localApiLoading
-                || InCall || InRemote || _remote is not null || !StartHandoff(origin, h.Title, h.Prompt, agent))
+            var now = LauncherLogic.HandoffStartsNow(_chatBusy, _chatBusy && CanRunAlongside(code ? _code : _chat, agent),
+                _process is not null || _loadingRole is not null || _localApiLoading || InCall || InRemote || _remote is not null, _chatQueue.Count + _codeQueue.Count);
+            _handoffQueue.RemoveAt(i);
+            if (now && await StartHandoff(origin, h.Title, h.Prompt, agent))
             {
-                if (!h.Noted)
-                    AddHandoffNote(LiveView(h.Origin), origin, new($"Queued: «{h.Title}»"));
-                _handoffQueue[i] = h with { Noted = true };
+                i--;
                 continue;
             }
-            _handoffQueue.RemoveAt(i--);
+            if (!h.Noted)
+                AddHandoffNote(LiveView(h.Origin), origin, new($"Queued: «{h.Title}»"));
+            _handoffQueue.Insert(i, h with { Noted = true });
         }
     }
 
     // The new chat (same kind, group, folders and granted tools as origin), its first message sent with agent; then the view
     // shown before comes back and the reply goes on parked. False: not started (the empty chat is deleted again).
-    private bool StartHandoff(ConversationStore.Conversation origin, string title, string prompt, string agent)
+    private async Task<bool> StartHandoff(ConversationStore.Conversation origin, string title, string prompt, string agent)
     {
         var code = origin.Kind != "chat";
-        var (wasChat, wasCode, back) = (NavChat.IsChecked == true, NavCode.IsChecked == true, code ? _codeConv?.Id : _chatConv?.Id);
+        var (wasChat, wasCode, back, worker) = (NavChat.IsChecked == true, NavCode.IsChecked == true, code ? _codeConv?.Id : _chatConv?.Id, _settings.ChatWorker);
         ConversationStore.Conversation? made = null;
         if (!StoreDo(() => made = _store.Create(code ? origin.Folder : "", code ? "code" : "chat")) || made is null)
             return false;
@@ -145,7 +159,12 @@ public partial class MainWindow
             _settings.ChatWorker = agent;
             SendChat(queued);
         }
-        var started = TurnOf(code ? _code : _chat) is not null; // the refusals come before the first await (the gate above: no load waits)
+        var turn = TurnOf(code ? _code : _chat); // the refusals come before the first await (the gate above: no load waits)
+        // its request reads the view shown (history, summary, session, granted tools, scratch folder): the view stays on the new
+        // chat until the request is written (a Strata or Basalt start, a picture's restore can come first) or the turn has ended
+        while (turn is { Busy: true, RequestFile: var file } && !(file is not null && File.Exists(file)))
+            await Task.Delay(100);
+        var started = turn is not null;
         if (back is not null && back != made.Id) // the reply parks (ParkChatTurn, CloseCodeConversation)
         {
             if (code)
@@ -162,6 +181,7 @@ public partial class MainWindow
             if (ChatTurnShown)
                 ParkChatTurn();
             ClearChatConversation();
+            _settings.ChatWorker = worker; // an unsaved new chat was shown: its agent, not the handoff's
         }
         if (wasChat || wasCode)
             ShowView(chat: wasChat);
