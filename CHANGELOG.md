@@ -10,6 +10,7 @@ sections without the headings show as they are.
 ### Desktop App
 - The Storyboard keeps its shots on the page while their pictures are checked. Before, turning the page then hid them.
 - A shot that is painted again because of a fault says so, and which try it is.
+- A storyboard whose start picture was deleted opens and is saved again. Before, nothing you did on the Storyboard was kept after a restart.
 - Cancel during such a repaint keeps the best picture so far, with the words it was painted from.
 - The check no longer repaints a shot for how fire or energy burns, or for a sword that just touches it.
 

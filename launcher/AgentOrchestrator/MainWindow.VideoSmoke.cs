@@ -104,7 +104,14 @@ public partial class MainWindow
             _boardCheckForSmoke = s => (["it is near"], "far away");
             _boardPaintingForSmoke = _ => _sbStopped = paints == 2;
             await PaintAllAsync([shot]);
-            return shot.Picture == "the orb" && !BoardStale(shot) || Fail($"cancelled: \"{shot.Picture}\", stale {BoardStale(shot)}");
+            if (shot.Picture != "the orb" || BoardStale(shot))
+                return Fail($"cancelled: \"{shot.Picture}\", stale {BoardStale(shot)}");
+
+            // a board whose start picture was deleted still opens: an error here left the page without its autosave
+            using var gone = System.Text.Json.JsonDocument.Parse("""{"look":"ink","cast":[{"name":"the keeper"}],"plan":{"cast":[{"name":"the keeper","box":[0,0,1,1]}]},"shots":[{"seconds":5},{"seconds":5,"picture":"one"}]}""");
+            try { ShowBoard(gone.RootElement, Path.Combine(folder, "deleted.png")); }
+            catch (Exception x) { return Fail($"a deleted start picture: {x.Message}"); }
+            return CastPicture(1) is null || Fail("a deleted start picture: somebody is cut out of it");
         }
         finally { (_boardPaintForSmoke, _boardCheckForSmoke, _boardPaintingForSmoke) = (null, null, null); }
     }

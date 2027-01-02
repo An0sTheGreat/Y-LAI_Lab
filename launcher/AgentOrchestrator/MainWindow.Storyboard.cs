@@ -1163,7 +1163,10 @@ public partial class MainWindow
         var at = box.Select(v => v!.GetValue<double>()).ToArray();
         var key = $"{_sbBoxed} {string.Join(" ", at)}";
         if (!_sbCuts.TryGetValue(key, out var cut) || !File.Exists(cut))
-            _sbCuts[key] = cut = CutOut(_sbBoxed, at, VideoGen.StoryboardsFolder);
+            if (!File.Exists(_sbBoxed))
+                return null; // the user deleted the picture
+            else
+                _sbCuts[key] = cut = CutOut(_sbBoxed, at, VideoGen.StoryboardsFolder);
         return cut;
     }
 
