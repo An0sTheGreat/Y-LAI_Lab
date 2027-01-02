@@ -40,7 +40,10 @@ public partial class MainWindow
             $"Write the handoff and start it in a new chat with {ChatName(CardFor(current), current)}{(HostedAgent(current) ? " (hosted: the handoff leaves this PC)" : "")}, or write it here?",
             ("New chat", "new"), ("Here", "here"), ("Cancel", "cancel")); // the PC shows Choose's own Cancel; the phone gets this one
         if (answer is null or "cancel")
+        {
+            _handoffCancelled = true; // RemoteSend: the phone's Cancel is no refusal
             return false;
+        }
         handoff = new() { ["target"] = answer == "new" ? "new_chat" : "here", ["agent"] = answer == "new" ? Picked() : current };
         return true;
     }
@@ -59,23 +62,26 @@ public partial class MainWindow
         return url is not null && !LauncherLogic.PrimaryShareRemote(new(url, "", "", "")) && !LauncherLogic.ServesPrivately(url);
     }
 
+    private bool _handoffCancelled; // the last AskHandoff was cancelled (RemoteSend clears it before its send)
+
     // New chat handoffs not started yet (another turn was running): retried when a turn ends. Noted: its "Queued" note is shown.
     private readonly List<(string Origin, string Title, string Prompt, string Agent, bool Noted)> _handoffQueue = new();
     private readonly Dictionary<string, (string Origin, string Title)> _handoffFirst = new(); // a new chat's id -> its origin, until its first reply ends
 
     // A turn's last finish (FinishChatTurn, not a re-run), its turn current and its conversation saved: a new chat's first
     // reply is noted in its origin; a completed New chat turn's handoff is queued (none: a note says so); the queue starts
-    // once this turn has wound down (its own queued messages go first). A stopped or failed turn hands nothing off.
-    private void AfterHandoffTurn(Conversation origin, ConversationStore.Conversation? originSaved)
+    // once this turn has wound down (its own queued messages go first). A failed turn's handoff already sent goes too (its
+    // prompt was written); a stopped turn hands nothing off.
+    private void AfterHandoffTurn(Conversation origin, ConversationStore.Conversation? originSaved, bool stopped)
     {
         if (originSaved is not null && _handoffFirst.Remove(originSaved.Id, out var first))
             AddHandoffNote(LiveView(first.Origin), _store.Get(first.Origin),
                 new($"New chat «{first.Title}» {(_turnCompleted ? "finished its first reply" : "ended without a reply")}", originSaved.Id));
-        if (_turnHandoff?.GetValueOrDefault("target") as string == "new_chat" && _turnCompleted && originSaved is not null)
+        if (_turnHandoff?.GetValueOrDefault("target") as string == "new_chat" && originSaved is not null)
         {
-            if (_cur.HandoffEvent is { } ev)
+            if (!stopped && _cur.HandoffEvent is { } ev)
                 _handoffQueue.Add((originSaved.Id, LauncherLogic.HandoffTitle(ev.Title, ev.Prompt), ev.Prompt, ev.Agent, false));
-            else
+            else if (_turnCompleted)
                 AddHandoffNote(origin, originSaved, new("No handoff was sent to a new chat"));
         }
         _cur.HandoffEvent = null; // acted on once
@@ -94,6 +100,21 @@ public partial class MainWindow
         finally { _handoffStarting = false; }
     }
 
+    private bool _handoffRetry; // a retry is due: a dialog held the queue back
+
+    // A dialog open at the PC holds the queue back (a start inside its loop would open the chat under it): retried each second
+    // until it closes (or at the next turn's end).
+    private async Task RetryHandoffsAfterDialog()
+    {
+        if (_handoffRetry)
+            return;
+        _handoffRetry = true;
+        do await Task.Delay(1000);
+        while (_handoffStarting); // a pass still under way (it may be past this one): the next pass picks it up
+        _handoffRetry = false;
+        await StartQueuedHandoffs();
+    }
+
     private async Task StartQueuedHandoffsOnce()
     {
         for (var i = 0; i < _handoffQueue.Count; i++)
@@ -107,8 +128,11 @@ public partial class MainWindow
             }
             var code = origin.Kind != "chat";
             var agent = CardFor(h.Agent) is not null ? h.Agent : origin.Worker;
+            var dialog = System.Windows.Interop.ComponentDispatcher.IsThreadModal || Disabled(this);
+            if (dialog)
+                Forget(RetryHandoffsAfterDialog());
             var now = LauncherLogic.HandoffStartsNow(_chatBusy, _chatBusy && CanRunAlongside(code ? _code : _chat, agent),
-                _sendingQueued || _process is not null || _loadingRole is not null || _localApiLoading || InCall || InRemote || _remote is not null, _chatQueue.Count + _codeQueue.Count);
+                dialog || _sendingQueued || _process is not null || _loadingRole is not null || _localApiLoading || InCall || InRemote || _remote is not null, _chatQueue.Count + _codeQueue.Count);
             _handoffQueue.RemoveAt(i);
             if (now && await StartHandoff(origin, h.Title, h.Prompt, agent))
             {

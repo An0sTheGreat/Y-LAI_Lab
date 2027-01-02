@@ -129,7 +129,7 @@ public partial class MainWindow
             return Task.FromResult(false);
         _turnImages = [];
         var text = action != "chat" ? null : queued is null ? ComposeMessage(_code, CodeInput.Text.Trim()) : ComposeMessage(_code, queued.Text, queued.Attachments);
-        Dictionary<string, object>? handoff = null;
+        var handoff = queued?.Handoff; // a queued one was asked when it queued (SendOrQueue)
         if (text is { Length: 0 } || text is not null && queued is null && !AskHandoff(_code, CodeInput.Text, out handoff) || !EnsureCodeConversation(project))
             return Task.FromResult(false); // Cancel: nothing sent, the message stays in the box
         var (request, startInfo) = CodeTurn(action, text, project);

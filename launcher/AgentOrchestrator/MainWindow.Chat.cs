@@ -1011,8 +1011,8 @@ public partial class MainWindow
     private void SendChat(QueuedMessage? queued = null)
     {
         var text = queued is null ? ComposeMessage(_chat, ChatInput.Text.Trim()) : ComposeMessage(_chat, queued.Text, queued.Attachments);
-        Dictionary<string, object>? handoff = null;
-        if (text.Length > 0 && (queued is not null || AskHandoff(_chat, ChatInput.Text, out handoff))) // a queued one was sent already: no question
+        var handoff = queued?.Handoff;
+        if (text.Length > 0 && (queued is not null || AskHandoff(_chat, ChatInput.Text, out handoff))) // a queued one was asked when it queued (SendOrQueue)
             Forget(RunTurn(_chat, text, ChatTarget()!.Role, role => ChatRequest(role, text),
                 LauncherLogic.BuildChatStartInfo, "Chat", queued is not null, handoff: handoff));
     }
@@ -1587,7 +1587,7 @@ public partial class MainWindow
         if (completed || kept)
             PublishWebEvent(id, """{"e":"saved"}""");
         if (!rerun)
-            AfterHandoffTurn(c, c.IsCode ? CodeConvOf(c) : c == _parked ? _parkedConv : _chatConv);
+            AfterHandoffTurn(c, c.IsCode ? CodeConvOf(c) : c == _parked ? _parkedConv : _chatConv, stopped);
         if (_turn == _parked && !rerun) // its chat is saved; the parked view goes (opening the chat loads it from the store)
             (_parked, _parkedConv, _parkedContext) = (null, null, null);
         return stopped;

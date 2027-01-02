@@ -15,7 +15,8 @@ public partial class MainWindow
     // Resumes: InterruptWith's message after a turn it cut off; its request tells the model so (ForModel).
     // Call: a call's spoken phrase. It goes on the call's worker (CallSend), never into the input: one dropped or refused
     // returns the call to listening (DropCallPhrases).
-    private sealed record QueuedMessage(string Text, List<string> Attachments, bool Resumes = false, bool Call = false);
+    // Handoff: AskHandoff's answer when it was queued (SendOrQueue asks before it queues); its turn sends it as the request's handoff.
+    private sealed record QueuedMessage(string Text, List<string> Attachments, bool Resumes = false, bool Call = false, Dictionary<string, object>? Handoff = null);
 
     private readonly List<QueuedMessage> _chatQueue = new(), _codeQueue = new();
 
@@ -89,14 +90,17 @@ public partial class MainWindow
         var attachments = AttachmentsOf(c);
         if (typed.Length == 0 && attachments.Count == 0)
             return;
-        var item = new QueuedMessage(typed, attachments.ToList());
+        Dictionary<string, object>? handoff = null;
+        if (!remote && !AskHandoff(c, typed, out handoff)) // asked before it queues or interrupts (a remote send keeps its own path)
+            return; // Cancel: nothing queued, the message and its attachments stay in the box
+        var item = new QueuedMessage(typed, attachments.ToList(), Handoff: handoff);
         attachments.Clear();
         c.Input.Clear();
         RefreshAttachments(c);
         if (MultiReplyOn && TurnOf(c) is { } own)
             Use(own); // Multi: c's own reply is the one Enter interrupts or Ctrl+Enter steers, whichever turn was current
         var running = Queues(c) && c == _turn && !IsCommand(typed) && (!MultiReplyOn || TurnOf(c) is not null); // Multi: never a turn that ended
-        if (running && steers && _turnSteers && _chatProcess is not null)
+        if (running && steers && handoff is null && _turnSteers && _chatProcess is not null) // a handoff's answer needs a turn of its own: queued
         {
             QueueOf(c).Add(item);
             Steer(item);

@@ -178,6 +178,7 @@ public partial class App : Application
         var ttsSmoke = e.Args.Contains("--tts-smoke", StringComparer.OrdinalIgnoreCase); // the Text to Speech tab (MainWindow.TtsSmoke.cs)
         var runSmoke = e.Args.Contains("--run-smoke", StringComparer.OrdinalIgnoreCase); // starting a project run from Code (MainWindow.RunSmoke.cs), then the dim behind popups (MainWindow.Dim.cs)
         var multiReplySmoke = e.Args.Contains("--multi-reply-smoke", StringComparer.OrdinalIgnoreCase); // replies through a stand-in engine (MainWindow.MultiReplySmoke.cs)
+        var handoffSmoke = e.Args.Contains("--handoff-smoke", StringComparer.OrdinalIgnoreCase); // super-handoff to a new chat through a stand-in engine (MainWindow.HandoffSmoke.cs)
         var strataSmoke = e.Args.Contains("--strata-smoke", StringComparer.OrdinalIgnoreCase); // Start Strata with a fake CLI (MainWindow.Strata.cs)
         var basaltSmoke = e.Args.Contains("--basalt-smoke", StringComparer.OrdinalIgnoreCase); // Start Basalt with fake seams (MainWindow.Basalt.cs)
         var videoSmoke = e.Args.Contains("--video-smoke", StringComparer.OrdinalIgnoreCase); // the video queue against FakeComfy (MainWindow.VideoSmoke.cs)
@@ -186,7 +187,7 @@ public partial class App : Application
         // --mem-report <file>: the memory after each page opens, written to <file> (MainWindow.MemReport.cs)
         var memReport = Array.FindIndex(e.Args, a => a.Equals("--mem-report", StringComparison.OrdinalIgnoreCase)) is var mem and >= 0 && mem + 1 < e.Args.Length
             ? System.IO.Path.GetFullPath(e.Args[mem + 1]) : null;
-        if (webAppSmoke || remoteSmoke || ttsSmoke || runSmoke || multiReplySmoke || strataSmoke || basaltSmoke || videoSmoke || scriptSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
+        if (webAppSmoke || remoteSmoke || ttsSmoke || runSmoke || multiReplySmoke || handoffSmoke || strataSmoke || basaltSmoke || videoSmoke || scriptSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
         {
             SweepOldSmokeFolders();
             MediaFiles.Recycle = p => { if (System.IO.Directory.Exists(p)) System.IO.Directory.Delete(p, true); else System.IO.File.Delete(p); }; // smokes never fill the real Recycle Bin
@@ -213,15 +214,15 @@ public partial class App : Application
             };
             window.Show();
             KeepBehind();
-            if (webAppSmoke || remoteSmoke || ttsSmoke || runSmoke || multiReplySmoke || strataSmoke || basaltSmoke || videoSmoke || scriptSmoke) // a check that never ends fails the run instead of hanging it
-                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : multiReplySmoke ? "multi-reply" : strataSmoke ? "strata" : basaltSmoke ? "basalt" : videoSmoke ? "video" : scriptSmoke ? "browser-script" : remoteSmoke ? "remote" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
+            if (webAppSmoke || remoteSmoke || ttsSmoke || runSmoke || multiReplySmoke || handoffSmoke || strataSmoke || basaltSmoke || videoSmoke || scriptSmoke) // a check that never ends fails the run instead of hanging it
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : multiReplySmoke ? "multi-reply" : handoffSmoke ? "handoff" : strataSmoke ? "strata" : basaltSmoke ? "basalt" : videoSmoke ? "video" : scriptSmoke ? "browser-script" : remoteSmoke ? "remote" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             if (memReport is not null) // about 2 minutes of waits and checks
                 _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine("mem-report: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : multiReplySmoke ? await window.MultiReplySmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : basaltSmoke ? await window.ServerStatsSmoke() && await window.BasaltSmoke() && await window.WebBasaltSmoke() : videoSmoke ? await window.VideoSmoke() : webAppSmoke ? await window.WebAppSmoke() : remoteSmoke ? await window.RemoteSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : multiReplySmoke ? await window.MultiReplySmoke() : handoffSmoke ? await window.HandoffSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : basaltSmoke ? await window.ServerStatsSmoke() && await window.BasaltSmoke() && await window.WebBasaltSmoke() : videoSmoke ? await window.VideoSmoke() : webAppSmoke ? await window.WebAppSmoke() : remoteSmoke ? await window.RemoteSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);

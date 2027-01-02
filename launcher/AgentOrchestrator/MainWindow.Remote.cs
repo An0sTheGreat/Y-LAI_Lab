@@ -116,7 +116,7 @@ public partial class MainWindow
         AttachmentsOf(c).Clear();
         AttachmentsOf(c).AddRange(mine);
         c.Input.Text = text;
-        (_remoteNotice, _remoteRefused) = (null, null);
+        (_remoteNotice, _remoteRefused, _handoffCancelled) = (null, null, false);
         SendOrQueue(c, remote: true); // a slash command runs as typed at the PC: its answer is the 200's notice, its refusal a 409
         var sent = c.Input.Text != text || text.Length == 0 && AttachmentsOf(c).Count == 0; // sent or queued: the composer took it
         c.Input.Text = draft;
@@ -126,6 +126,8 @@ public partial class MainWindow
         RefreshAttachments(c);
         if (_remoteRefused is { } refused)
             return (409, new { error = refused });
+        if (_handoffCancelled && !sent) // the owner's Cancel (the super-handoff question): nothing to send, no refusal
+            return (200, new { id = (c.IsCode ? _codeConv : _chatConv)?.Id, queued = QueueOf(c).Count > 0, notice = "Cancelled" });
         return sent ? (200, new { id = (c.IsCode ? _codeConv : _chatConv)?.Id, queued = QueueOf(c).Count > 0, notice = _remoteNotice })
             : (409, new { error = "The app did not send it; see the desktop for why." });
     }
