@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace AgentOrchestrator;
 
@@ -55,5 +56,163 @@ public partial class MainWindow
             try { url = File.Exists(ActiveConfigPath()) ? LauncherLogic.ReadRemoteRole(ActiveConfigPath(), ConfigRole(role))?.BaseUrl : null; }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or NullReferenceException) { }
         return url is not null && !LauncherLogic.PrimaryShareRemote(new(url, "", "", "")) && !LauncherLogic.ServesPrivately(url);
+    }
+
+    // New chat handoffs not started yet (another turn was running): retried when a turn ends. Noted: its "Queued" note is shown.
+    private readonly List<(string Origin, string Title, string Prompt, string Agent, bool Noted)> _handoffQueue = new();
+    private readonly Dictionary<string, (string Origin, string Title)> _handoffFirst = new(); // a new chat's id -> its origin, until its first reply ends
+
+    // A turn's last finish (FinishChatTurn, not a re-run), its turn current and its conversation saved: a new chat's first
+    // reply is noted in its origin; a completed New chat turn's handoff is queued (none: a note says so); the queue starts
+    // once this turn has wound down (its own queued messages go first). A stopped or failed turn hands nothing off.
+    private void AfterHandoffTurn(Conversation origin, ConversationStore.Conversation? originSaved)
+    {
+        if (originSaved is not null && _handoffFirst.Remove(originSaved.Id, out var first))
+            AddHandoffNote(LiveView(first.Origin), _store.Get(first.Origin),
+                new($"New chat «{first.Title}» {(_turnCompleted ? "finished its first reply" : "ended without a reply")}", originSaved.Id));
+        if (_turnHandoff?.GetValueOrDefault("target") as string == "new_chat" && _turnCompleted && originSaved is not null)
+        {
+            if (_cur.HandoffEvent is { } ev)
+                _handoffQueue.Add((originSaved.Id, LauncherLogic.HandoffTitle(ev.Title, ev.Prompt), ev.Prompt, ev.Agent, false));
+            else
+                AddHandoffNote(origin, originSaved, new("No handoff was sent to a new chat"));
+        }
+        _cur.HandoffEvent = null; // acted on once
+        if (_handoffQueue.Count > 0)
+            Dispatcher.BeginInvoke(StartQueuedHandoffs);
+    }
+
+    private void StartQueuedHandoffs()
+    {
+        for (var i = 0; i < _handoffQueue.Count; i++)
+        {
+            var h = _handoffQueue[i];
+            if (_store.Get(h.Origin) is not { } origin) // its chat was deleted meanwhile
+            {
+                Log($"Handoff «{h.Title}» dropped: its chat was deleted");
+                _handoffQueue.RemoveAt(i--);
+                continue;
+            }
+            var code = origin.Kind != "chat";
+            var agent = CardFor(h.Agent) is not null ? h.Agent : origin.Worker;
+            if (_chatBusy && !CanRunAlongside(code ? _code : _chat, agent) || _process is not null || _loadingRole is not null || _localApiLoading
+                || InCall || InRemote || _remote is not null || !StartHandoff(origin, h.Title, h.Prompt, agent))
+            {
+                if (!h.Noted)
+                    AddHandoffNote(LiveView(h.Origin), origin, new($"Queued: «{h.Title}»"));
+                _handoffQueue[i] = h with { Noted = true };
+                continue;
+            }
+            _handoffQueue.RemoveAt(i--);
+        }
+    }
+
+    // The new chat (same kind, group, folders and granted tools as origin), its first message sent with agent; then the view
+    // shown before comes back and the reply goes on parked. False: not started (the empty chat is deleted again).
+    private bool StartHandoff(ConversationStore.Conversation origin, string title, string prompt, string agent)
+    {
+        var code = origin.Kind != "chat";
+        var (wasChat, wasCode, back) = (NavChat.IsChecked == true, NavCode.IsChecked == true, code ? _codeConv?.Id : _chatConv?.Id);
+        ConversationStore.Conversation? made = null;
+        if (!StoreDo(() => made = _store.Create(code ? origin.Folder : "", code ? "code" : "chat")) || made is null)
+            return false;
+        (made.Title, made.Worker, made.GrantedTools) = (title, agent, origin.GrantedTools?.ToList());
+        if (code)
+            made.Folders = origin.Folders.ToList();
+        StoreDo(() =>
+        {
+            _store.Save(made);
+            if (_store.GroupOf(origin.Id) is { } group)
+                _store.MoveToGroup(made.Id, group);
+        });
+        var queued = new QueuedMessage(prompt, []); // queued: no question, the composer keeps what is typed
+        if (code)
+        {
+            OpenCodeConversation(made.Id);
+            if (_codeConv?.Id == made.Id)
+                Forget(SendCode(queued: queued));
+        }
+        else
+        {
+            if (ChatTurnShown || MultiReplyOn && TurnOf(_chat) is not null)
+            {
+                if (TurnOf(_chat) is { } shown)
+                    Use(shown);
+                ParkChatTurn();
+            }
+            ClearConversation(_chat);
+            _chatConv = made;
+            _settings.ChatWorker = agent;
+            SendChat(queued);
+        }
+        var started = TurnOf(code ? _code : _chat) is not null; // the refusals come before the first await (the gate above: no load waits)
+        if (back is not null && back != made.Id) // the reply parks (ParkChatTurn, CloseCodeConversation)
+        {
+            if (code)
+                OpenCodeConversation(back);
+            else
+                OpenChatConversation(back);
+        }
+        else if (code && !started)
+            CloseCodeConversation();
+        else if (!code)
+        {
+            if (TurnOf(_chat) is { } mine)
+                Use(mine);
+            if (ChatTurnShown)
+                ParkChatTurn();
+            ClearChatConversation();
+        }
+        if (wasChat || wasCode)
+            ShowView(chat: wasChat);
+        if (!started)
+        {
+            StoreDo(() => _store.Delete(made.Id));
+            RefreshSidebarList();
+            return false;
+        }
+        _handoffFirst[made.Id] = (origin.Id, title);
+        AddHandoffNote(LiveView(origin.Id), _store.Get(origin.Id), new($"Continued in a new chat: «{title}»", made.Id));
+        return true;
+    }
+
+    // A conversation's view: shown, or a running reply's parked one (null: only in the store).
+    private Conversation? LiveView(string id) =>
+        _chatConv?.Id == id ? _chat : _codeConv?.Id == id ? _code
+            : _turns.FirstOrDefault(t => t.ParkedConv?.Id == id)?.ParkedView ?? (_codeParked?.Conv?.Id == id ? _codeParked.View : null);
+
+    // A display-only line under origin's last reply: its view and its saved conversation (never the model's messages).
+    private void AddHandoffNote(Conversation? view, ConversationStore.Conversation? saved, LauncherLogic.ChatNote note)
+    {
+        if (view is not null)
+        {
+            LauncherLogic.AddNote(view.History, note);
+            view.Panel.Children.Add(HandoffNoteView(note));
+        }
+        if (saved is not null && !ReferenceEquals(saved.Messages, view?.History))
+        {
+            LauncherLogic.AddNote(saved.Messages, note);
+            StoreDo(() => _store.Save(saved));
+        }
+    }
+
+    private TextBlock HandoffNoteView(LauncherLogic.ChatNote note)
+    {
+        var line = CompactionNote(note.Text);
+        if (note.Open is { } id)
+        {
+            (line.Cursor, line.TextDecorations) = (Cursors.Hand, TextDecorations.Underline);
+            line.MouseLeftButtonUp += (_, _) =>
+            {
+                if (_store.Get(id) is { } c)
+                {
+                    if (c.Kind == "chat")
+                        OpenChatConversation(id);
+                    else
+                        OpenCodeConversation(id);
+                }
+            };
+        }
+        return line;
     }
 }

@@ -973,6 +973,8 @@ public partial class MainWindow
                     reply.Content.Children.Add(shots);
                 }
                 AddFileChips(reply.Content, message.Changes); // its tool calls and changed files, as when it finished
+                foreach (var note in message.Notes ?? [])
+                    reply.Content.Children.Add(HandoffNoteView(note));
                 reply.Status.Visibility = Visibility.Collapsed;
                 SetStamp(reply.Stamp, message.Time);
                 if (message.Stats is { } stats)
@@ -1584,6 +1586,8 @@ public partial class MainWindow
         }
         if (completed || kept)
             PublishWebEvent(id, """{"e":"saved"}""");
+        if (!rerun)
+            AfterHandoffTurn(c, c.IsCode ? CodeConvOf(c) : c == _parked ? _parkedConv : _chatConv);
         if (_turn == _parked && !rerun) // its chat is saved; the parked view goes (opening the chat loads it from the store)
             (_parked, _parkedConv, _parkedContext) = (null, null, null);
         return stopped;
@@ -1911,6 +1915,9 @@ public partial class MainWindow
                 break;
             case "code_start":
                 _codeStartRequested = true;
+                break;
+            case "chat_handoff": // start_chat: acted on once the turn ends (AfterHandoffTurn)
+                _cur.HandoffEvent = (Str(ev, "title"), Str(ev, "prompt"), Str(ev, "agent"));
                 break;
         }
     }

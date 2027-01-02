@@ -69,7 +69,32 @@ internal static class LauncherLogic
     // Time: when it was sent / completed (null in old saved chats). Images: the user's photos, or the reply's browser
     // screenshots, shown as thumbnails. Neither is sent to the engine.
     // Stats: a reply's footer line (tok/s, tokens), saved so it shows again when the conversation is reopened.
-    public sealed record ChatMessage(string Role, string Content, DateTimeOffset? Time = null, IReadOnlyList<string>? Images = null, string? Stats = null, ChatChanges? Changes = null);
+    // Notes: display-only lines under a reply (a super-handoff's "Continued in a new chat"), never sent to the engine.
+    public sealed record ChatMessage(string Role, string Content, DateTimeOffset? Time = null, IReadOnlyList<string>? Images = null, string? Stats = null, ChatChanges? Changes = null,
+        IReadOnlyList<ChatNote>? Notes = null);
+
+    // A display-only line under a reply; Open: the conversation a click opens.
+    public sealed record ChatNote(string Text, string? Open = null);
+
+    // note under the last reply of history (none yet: nothing to put it under)
+    public static void AddNote(List<ChatMessage> history, ChatNote note)
+    {
+        var i = history.FindLastIndex(m => m.Role == "assistant");
+        if (i >= 0)
+            history[i] = history[i] with { Notes = [.. history[i].Notes ?? [], note] };
+    }
+
+    // A handoff's new chat title: start_chat's title, else the prompt's first heading (or line), else "Handoff".
+    public static string HandoffTitle(string title, string prompt)
+    {
+        var t = title.Trim();
+        if (t.Length == 0)
+        {
+            var lines = prompt.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+            t = (lines.FirstOrDefault(l => l.StartsWith('#')) ?? lines.FirstOrDefault() ?? "").TrimStart('#').Trim();
+        }
+        return t.Length == 0 ? "Handoff" : t.Length > 60 ? t[..60].TrimEnd() + "…" : t;
+    }
 
     // A reply's tool calls and the files they changed (the chips under it), with the folders their relative paths are under.
     public sealed record ChatChanges(int ToolCalls, IReadOnlyList<FileChange> Files, IReadOnlyList<string> Folders);
@@ -2572,6 +2597,16 @@ internal static class LauncherLogic
             new[] { "see HANDOFF.md", "/handoff", "a new chat bubble style", "super-handoffs are neat", "Add a keyboard shortcut to the new chat button",
                 "I want to rename the new session dialog", "fix the typo in skills/super-handoff/SKILL.md", @"open skills\super-handoff\SKILL.md" }.Any(HandoffAsked))
             throw new InvalidOperationException("The super-handoff trigger failed.");
+        var noted = new List<ChatMessage> { new("user", "a"), new("assistant", "b"), new("user", "c") };
+        AddNote(noted, new("n1"));
+        AddNote(noted, new("n2", "id"));
+        var empty = new List<ChatMessage> { new("user", "a") };
+        AddNote(empty, new("n"));
+        if (noted[1].Notes is not [{ Text: "n1", Open: null }, { Text: "n2", Open: "id" }] || noted[0].Notes is not null || noted[2].Notes is not null || empty[0].Notes is not null
+            || HandoffTitle(" Fix login ", "# Other") != "Fix login" || HandoffTitle("", "Intro\n\n## Handoff: fix login\nmore") != "Handoff: fix login"
+            || HandoffTitle("", "  first line\nsecond") != "first line" || HandoffTitle("", " \n ") != "Handoff" || HandoffTitle(new string('x', 80), "").Length != 61
+            || JsonNode.Parse(BuildChatRequest("implementer", noted))!["messages"]!.ToJsonString().Contains("n1"))
+            throw new InvalidOperationException("The handoff notes or title failed.");
         var handoffSkills = Path.Combine(Path.GetTempPath(), $"ao-handoff-skills-{Guid.NewGuid():N}");
         Directory.CreateDirectory(Path.Combine(handoffSkills, "super-handoff"));
         HandoffSkillsRoot = handoffSkills;

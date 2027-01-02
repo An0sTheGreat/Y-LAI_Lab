@@ -46,6 +46,7 @@ public partial class MainWindow
         public QueuedMessage? Interruption;
         public bool CodeStartRequested;
         public Dictionary<string, object>? Handoff; // super-handoff's answer (AskHandoff), sent as the request's handoff; null: not asked
+        public (string Title, string Prompt, string Agent)? HandoffEvent; // its last chat_handoff (a re-run's replaces the one before)
         public bool TurnPicture; // _chatTurnPicture
         public long WaitingAlone; // its picture or video waits for the other replies (WaitAloneAsync): its place in line; 0: not waiting
         // its chat's view while parked off screen (ParkChatTurn)
