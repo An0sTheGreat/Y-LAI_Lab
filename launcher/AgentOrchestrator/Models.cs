@@ -337,6 +337,7 @@ internal sealed class AppSettings
     // Unused: Full access now also gives Super access (the file tools on every drive except System32); kept so old settings files still load.
     public bool SuperAccess { get; set; }
     public bool RemoteHelpShown { get; set; } // the Remote API page's "Create an API key" popup showed once (MainWindow.RemoteApi.cs)
+    public bool StoryboardHelpShown { get; set; } // the Storyboard's guide opened by itself once (MainWindow.Storyboard.cs)
     public string HubSort { get; set; } = "trending"; // the Model Hub's sort (HubLogic.Sorts id)
     public bool HubOnlyFit { get; set; } // unused (replaced by HubFitsGpu); kept so older settings files still load
     public bool HubFitsGpu { get; set; } // the Model Hub hides models whose smallest weights are larger than the GPU's memory

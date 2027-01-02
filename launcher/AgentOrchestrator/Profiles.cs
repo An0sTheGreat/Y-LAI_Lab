@@ -22,7 +22,7 @@ internal static class Profiles
         "StrataCommand", "StrataDataDir", "StrataProjectionFile", "BasaltExe", "BasaltModelsDir", "BasaltPack",
         "BrowserUrl", "BrowserOpen",
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced",
-        "LoadSeconds", "RemoteHelpShown", "Once",
+        "LoadSeconds", "RemoteHelpShown", "StoryboardHelpShown", "Once",
         "MultiModel", "HubFitsGpu", // hardware: how many models this PC's GPU holds, and which fit it
         "ImageParts", "ImageLoras", // the image files picked on this PC (text encoders, LoRAs)
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices",

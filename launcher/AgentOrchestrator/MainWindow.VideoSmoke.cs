@@ -11,6 +11,35 @@ namespace AgentOrchestrator;
 // fake engine folder: never the owner's Comfy Desktop, never a real ComfyUI. Runs on the dispatcher with awaits (no blocking waits).
 public partial class MainWindow
 {
+    // The Storyboard's guide: by itself the first time the page opens, never again after that, and from its button any time (one window).
+    private bool StoryboardHelpSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine("video-smoke: the storyboard's guide: " + what); return false; }
+        var quiet = _dialogsQuiet;
+        _dialogsQuiet = true;
+        try
+        {
+            OpenStoryboard();
+            if (_sbHelp is null || !AppSettings.Load().StoryboardHelpShown || SmokeFind<StackPanel>(_sbHelp, p => p.Tag as string == "help:cuts") is null)
+                return Fail($"first visit: open {_sbHelp is not null}, saved {AppSettings.Load().StoryboardHelpShown}");
+            _sbHelp.Close();
+            OpenStoryboard();
+            if (_sbHelp is not null)
+                return Fail("it opened by itself a second time");
+            if (SmokeFind<Button>(StoryboardView, b => b.Tag as string == "StoryboardHelp") is not { } button)
+                return Fail("no button");
+            SmokeClick(button);
+            var first = _sbHelp;
+            SmokeClick(button);
+            return first is not null && first == _sbHelp || Fail("the button opens it, once");
+        }
+        finally
+        {
+            _sbHelp?.Close();
+            _dialogsQuiet = quiet;
+        }
+    }
+
     internal async Task<bool> VideoSmoke()
     {
         await Task.Delay(300); // the window's first layout
@@ -347,6 +376,8 @@ public partial class MainWindow
             if (!await VolumeSmoke()) return false;
             if (RealCount() != realBefore)
                 return Fail($"the run changed the real videos folder: {realBefore} -> {RealCount()} files");
+            if (!StoryboardHelpSmoke())
+                return false;
             Console.Error.WriteLine("video-smoke: OK");
             return true;
         }

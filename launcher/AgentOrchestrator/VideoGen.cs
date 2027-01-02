@@ -906,6 +906,9 @@ internal static class VideoGen
         var claude = ClaudeCode.ReadModels("""{"type":"control_response","response":{"response":{"models":[{"value":"default","description":"Use the default"},{"value":"opus","displayName":"Opus","description":"Opus 5.5 · Best","supportedEffortLevels":["low","max"]},{"value":"haiku","displayName":"Haiku","description":""}]}}}""");
         Check(claude.Select(m => $"{m.Id}|{m.Name}|{string.Join(",", m.Efforts)}").SequenceEqual(["opus|Opus 5.5|low,max", "haiku|Haiku|"])
             && ClaudeCode.ReadModels("""{"type":"system"}""").Count == 0, "claude: the writer lists' models come from Claude Code's initialize answer");
+        var newer = ClaudeCode.WithNewer(claude);
+        Check(newer.Select(m => m.Id).SequenceEqual(["opus", "haiku", "claude-opus-5-6", "claude-sonnet-5-6"]) && newer[2].Name == "Opus 5.6"
+            && ClaudeCode.WithNewer(newer).Count == 4, "claude: Opus 5.6 and Sonnet 5.6 follow the account's models, once");
         Check(JoinOverlaps([new(5, "a"), new(5, "b", Cut: true), new(5, "c")], true).SequenceEqual([0, H3OverlapFrames]) && JoinOverlaps([new(5, "a"), new(5, "b", Cut: true)], false).SequenceEqual([1]),
             "join: a cut drops nothing, an overlapping shot its overlap, a chained shot its first frame");
         var h3f = FillWorkflow(t, new("subject_definitions:\n<Subject 1> is a fox", "", "f.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "f.png", "p", uploadedReference: "r.png");
