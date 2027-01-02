@@ -5969,6 +5969,8 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
         extras = ([*extras[0], computer_tool(apps)], {**extras[1], "computer": computer_handler(not vision_off(turn, role), computer_asked(request))}, note)
     if pc_tools:
         extras = ([*extras[0], *pc_tools], {**extras[1], **pc_handlers}, note + pc_note)
+    handoff_tools, handoff_handlers, handoff_note = handoff_extras(request)  # the answering model's only
+    extras = ([*extras[0], *handoff_tools], {**extras[1], **handoff_handlers}, extras[2] + handoff_note)
     purpose = purpose_of(config, role, worker)
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
@@ -7819,6 +7821,46 @@ def asked_to_start(request: dict[str, Any]) -> bool:
     return last.get("role") == "user" and bool(START_WORDS.search(PICTURE_NOTE.sub("", str(last.get("content") or ""))))
 
 
+HANDOFF_PROMPT_LIMIT = 16000
+START_CHAT_TOOL = function_tool("start_chat", "Send the super-handoff prompt to a new chat, which starts once this reply ends. Only "
+                                "available when the user chose to continue in a new chat; call it once.",
+                                {"title": {"type": "string"}, "prompt": {"type": "string"}}, ["prompt"])
+
+
+def strip_fence(text: str) -> str:
+    """`text` stripped, without an outer markdown code fence (```lang ... ```) around all of it."""
+    lines = str(text or "").strip().splitlines()
+    if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1])
+    return "\n".join(lines)
+
+
+def handoff_extras(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """(tools, handlers, note) for start_chat when the user chose New chat (request "handoff": {"target": "new_chat",
+    "agent": role}); else nothing. The answering model's / lead's only: a delegated worker never gets it. One call per turn:
+    it emits chat_handoff and the launcher starts the new chat after the turn."""
+    handoff = request.get("handoff") if isinstance(request.get("handoff"), dict) else {}
+    if handoff.get("target") != "new_chat":
+        return [], {}, ""
+    sent = []
+
+    def start_chat(prompt: str = "", title: str = "") -> str:
+        if sent:
+            raise WorkflowError("start_chat was already called; this turn's handoff is sent")
+        prompt = strip_fence(prompt)
+        if not prompt:
+            raise WorkflowError("the prompt is empty")
+        if len(prompt) > HANDOFF_PROMPT_LIMIT:
+            raise WorkflowError(f"the prompt is over {HANDOFF_PROMPT_LIMIT} characters; shorten it")
+        sent.append(True)
+        emit("chat_handoff", title=str(title or "").strip(), prompt=prompt, agent=str(handoff.get("agent") or ""))
+        return "Sent to a new chat: it starts after this reply. Tell the user in one sentence and stop."
+
+    return [START_CHAT_TOOL], {"start_chat": start_chat}, (
+        "\n\nThe user chose to continue in a new chat. Load the super-handoff skill, write the handoff, then pass the prompt "
+        "inside its code block to start_chat; do not print it in the reply.")
+
+
 AUTO_CHECK_ROUNDS = 2  # automatic run_checks per Code turn, after the model's edits
 
 
@@ -7908,6 +7950,9 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
             return ("Asked the user to start the project run: it starts after this reply only if they choose Start. "
                     "Tell the user in a sentence or two and stop.")
         tools, handlers["start_project"] = tools + [START_PROJECT_TOOL], start_project
+    handoff_tools, handoff_handlers, handoff_note = handoff_extras(request)  # the lead's only
+    tools, note = tools + handoff_tools, note + handoff_note
+    handlers.update(handoff_handlers)
     if purpose:  # a Code turn's purpose (the autonomous project run passes none)
         tools, handlers = purpose_extras(tools, handlers, purpose, "code", {"generate_image": image_note, "generate_video": video_note}, granted)
     return tools, handlers, note, [s for s in skills if Path(s).is_absolute() and (Path(s) / "SKILL.md").is_file()]

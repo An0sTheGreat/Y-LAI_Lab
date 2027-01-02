@@ -3076,6 +3076,30 @@ class ChatTests(unittest.TestCase):
 
     MSGS = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}, {"role": "user", "content": "explain X"}]
 
+    def test_start_chat_only_when_the_user_chose_a_new_chat(self):
+        # start_chat is offered only with handoff target new_chat; the outer fence is removed and the dialog's agent passed on
+        replies = {"planner": [tool_call("start_chat", title="T", prompt="```markdown\n# Go\n```"), "Sent."]}
+        code, log, events, *_ = self.chat({"messages": self.MSGS, "handoff": {"target": "new_chat", "agent": "planner"}}, replies)
+        self.assertEqual(code, 0)
+        self.assertIn("start_chat", {t["function"]["name"] for t in log[0]["tools"]})
+        self.assertIn("The user chose to continue in a new chat", log[0]["system"])
+        self.assertEqual([d for e, d in events if e == "chat_handoff"], [{"title": "T", "prompt": "# Go", "agent": "planner"}])
+        for request in ({"messages": self.MSGS, "handoff": {"target": "here"}}, {"messages": self.MSGS}):
+            _, log, events, *_ = self.chat(request, {"planner": ["ok"]})
+            self.assertNotIn("start_chat", {t["function"]["name"] for t in log[0]["tools"] or []}, request)
+            self.assertNotIn("chat_handoff", [e for e, _ in events])
+
+    def test_start_chat_refuses_an_empty_long_or_second_prompt(self):
+        handoff = {"target": "new_chat", "agent": "planner"}
+        replies = {"planner": [tool_call("start_chat", title="T", prompt="  "), tool_call("start_chat", title="T", prompt="x" * 16001),
+                               tool_call("start_chat", title="T", prompt="one"), tool_call("start_chat", title="T", prompt="two"), "Sent."]}
+        _, _, events, *_ = self.chat({"messages": self.MSGS, "handoff": handoff}, replies)
+        results = [d["result"] for e, d in events if e == "tool" and d.get("name") == "start_chat"]
+        self.assertIn("empty", results[0])
+        self.assertIn("over 16000 characters", results[1])
+        self.assertIn("already called", results[3])
+        self.assertEqual([d["prompt"] for e, d in events if e == "chat_handoff"], ["one"])
+
     def test_ponytail_chat_only_for_coding_purposes(self):
         sent = {}
 
@@ -5248,6 +5272,14 @@ class CodeTests(unittest.TestCase):
                                        [*self.MSGS, {"role": "user", "content": "start-project"}, {"role": "assistant", "content": "ok"},
                                         {"role": "user", "content": "What now?"}]}, {"planner": ["ok"]})
             self.assertNotIn("start_project", {t["function"]["name"] for t in log[0]["tools"]}, later)
+
+    def test_start_chat_is_the_leads_only(self):
+        replies = {"planner": [tool_call("delegate", worker="implementer", brief="add it"), "done"], "implementer": ["report"]}
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS, "handoff": {"target": "new_chat", "agent": "planner"}}, replies)
+        names = {e["role"]: {t["function"]["name"] for t in e["tools"] or []} for e in log}
+        self.assertIn("start_chat", names["planner"])
+        self.assertIn("implementer", names)
+        self.assertNotIn("start_chat", names["implementer"])
 
     def test_a_background_command_keeps_running_until_stopped(self):
         # a dev server: the reply comes with its first output while it keeps running; stop_background ends it (engine exit)
