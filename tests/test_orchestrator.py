@@ -3250,13 +3250,24 @@ class ChatTests(unittest.TestCase):
         with self._board_writer(people):
             board = orchestrator.storyboard_write({}, "planner", dict(self.BOARD))
         self.assertEqual(([s["people"] for s in board["shots"]], board["ending"]["people"]), ([[1], [1, 2], [], [1]], []))  # by number
-        self.assertEqual(made["checks"], [{"index": 1, "seen": "two women", "faults": ["a second woman stands behind her"], "fix": "She is alone on the stairs."},
+        self.assertEqual(made["checks"], [{"index": 1, "seen": "two women", "faults": ["a second woman stands behind her"], "fix": orchestrator.scene_picture(plan, "", 1) + " She is alone on the stairs."},
                                           {"index": 2, "seen": "", "faults": [], "fix": ""}])  # an answer that isn't the JSON passes the picture
         shown = asked[0][-1]["content"]
         self.assertEqual([p["image_url"]["url"][-4:] for p in shown if p["type"] == "image_url"], ["AAAA", "BBBB"])  # who is who, then the painted one
         self.assertIn("THE KEEPER", shown[0]["text"])
         self.assertIn(orchestrator.scene_picture(plan, "", 1), shown[-1]["text"])
         self.assertEqual([p["image_url"]["url"][-4:] for p in asked[1][-1]["content"] if p["type"] == "image_url"], ["CCCC"])  # nobody is in it
+        # the words the picture was painted from are what it is held to, and a fault gives them back whole: nothing in them contradicts the change
+        given = "The orb is so big that the top of the picture cuts it off. She holds a lamp. <lora:style:1>"
+        whole = {**faulty, "fix": "All of the orb is in view, with sky around it. She holds a lamp."}
+        request["check"]["pictures"] = [{"index": 1, "picture": "data:image/png;base64,BBBB", "words": given}]
+        with self._board_writer(whole) as asked:
+            self.assertEqual(orchestrator.storyboard_check({}, "planner", request)["checks"][0]["fix"], whole["fix"] + " <lora:style:1>")
+        self.assertIn("She holds a lamp.", asked[0][-1]["content"][-1]["text"])
+        self.assertNotIn("<lora", asked[0][-1]["content"][-1]["text"])
+        with self._board_writer({**faulty, "fix": "Sky."}):  # only a few words: they follow the description
+            self.assertEqual(orchestrator.storyboard_check({}, "planner", request)["checks"][0]["fix"], given.replace(" <lora", " Sky. <lora"))
+        request["check"]["pictures"] = [{"index": 1, "picture": "data:image/png;base64,BBBB"}]
         del request["check"]["cast"]  # nobody was cut out of the user's picture: the whole of it says who is who
         with self._board_writer(faulty, faulty) as asked:
             orchestrator.storyboard_check({}, "planner", request)

@@ -12,6 +12,10 @@ sections without the headings show as they are.
 - Super-handoff can continue the work in a new chat: it asks first, then starts the new chat with the handoff while you stay in this one.
 - A shot you rewrite while the stills are being painted keeps your change. Before, its old description came back.
 - When a picture still has a fault, the blue text beside it has a "Fix this" button that puts the fault in the change box for you.
+- The Storyboard keeps the style of your first picture better: the writer describes its lines, shadows, contrast and wear, so later shots and empty landscapes don't turn soft.
+- Lightning, fire and magic are described as burning energy, and something big above a person gets its own part of the picture, so it isn't a metal ball that is cut off at the top.
+- When a picture is painted again because of a fault, its description is reworded as a whole. Before, the correction was added at the end and could contradict the rest.
+- Krea 2's LoRA gets its trigger word also when the prompt already has the LoRA's tag.
 
 ## b13c316 — 2027-01-01
 ### Desktop App

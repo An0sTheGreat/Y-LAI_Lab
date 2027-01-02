@@ -87,8 +87,8 @@ public partial class MainWindow
         }
     }
 
-    // Paints these shots' pictures and has the writer's model look at each: one with a serious fault is painted again with the words that
-    // should mend it, at most StillRepaints times, and the try with the fewest faults stays. A shot whose words changed meanwhile (a Rewrite, or
+    // Paints these shots' pictures and has the writer's model look at each: one with a serious fault is painted again from its
+    // description as reworded to mend it, at most StillRepaints times, and the try with the fewest faults stays. A shot whose words changed meanwhile (a Rewrite, or
     // typed) starts over from them. Throws OperationCanceledException once Cancel was pressed.
     private async Task PaintCheckedAsync(IReadOnlyList<BoardShot> shots, CancellationToken ct)
     {
@@ -128,7 +128,7 @@ public partial class MainWindow
                 if (faults.Count == 0 || round == StillRepaints)
                     continue;
                 Log($"Storyboard: {BoardName(s)} is painted again: {string.Join("; ", faults)}");
-                s.Text!.Text = given[s] = $"{words[s]} {fix}".Trim();
+                s.Text!.Text = given[s] = fix.Length > 0 ? fix : words[s];
                 todo.Add(s);
             }
         }
@@ -142,7 +142,7 @@ public partial class MainWindow
         MarkBoard();
     }
 
-    // What is seriously wrong with these shots' pictures, and the words to mend it, as the writer's model sees them; nothing for a writer that
+    // What is seriously wrong with these shots' pictures, and their description reworded to mend it, as the writer's model sees them; nothing for a writer that
     // can't see, or whose look failed: the pictures stand.
     private async Task<Dictionary<BoardShot, (IReadOnlyList<string> Faults, string Fix)>> CheckStillsAsync(IReadOnlyList<BoardShot> shots)
     {
@@ -162,7 +162,7 @@ public partial class MainWindow
             var made = await AskBoardAsync(new JsonObject { ["check"] = new JsonObject
             {
                 ["plan"] = _sbPlan.DeepClone(), ["cast"] = cast, ["first"] = File.Exists(still) ? ChatCopy(still).DataUrl : null,
-                ["pictures"] = new JsonArray([.. shots.Select(s => new JsonObject { ["index"] = s.Index, ["picture"] = ChatCopy(s.Still).DataUrl })]),
+                ["pictures"] = new JsonArray([.. shots.Select(s => new JsonObject { ["index"] = s.Index, ["words"] = s.Picture, ["picture"] = ChatCopy(s.Still).DataUrl })]),
             } }, cts.Token);
             if (Str(made, "blind") is { Length: > 0 } blind)
                 Log($"Storyboard: the pictures weren't checked: {blind}");

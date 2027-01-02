@@ -62,7 +62,7 @@ public partial class MainWindow
         };
         try
         {
-            _boardCheckForSmoke = s => s == shot && paints == 1 ? (["it is near"], "It is far.") : ([], "");
+            _boardCheckForSmoke = s => s == shot && paints == 1 ? (["it is near"], "far away") : ([], "");
             await PaintAllAsync([.. _board]);
             if (shot.Picture != "small and far" || paints != 2 || BoardStale(shot) || shot.Note.Length > 0)
                 return Fail($"rewritten meanwhile: \"{shot.Picture}\", painted {paints} times, stale {BoardStale(shot)}, note \"{shot.Note}\"");

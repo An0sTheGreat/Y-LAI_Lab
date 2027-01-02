@@ -5281,10 +5281,16 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
     return shots
 
 
+# What the picture model needs said so it comes out right, for everybody who words a picture for it: the writer, a change and the check's fix
+STORYBOARD_PAINTER = """
+How to word a picture for the painter:
+- Energy, lightning, fire or magic called a sphere, an orb or a globe is painted as a solid metal ball. Say what burns and how: "a huge dense ball of blazing plasma, white-hot in the middle, electric blue towards its ragged, flickering edge, forks of lightning bursting out of it".
+- Something big above or behind a person is cut off or overlaps them unless the picture is divided first: "The top two thirds of the picture are sky, and in the middle of that sky burns ... Directly below it, in the bottom third, stands the keeper, tiny, his whole body in view". Then how far apart they are.
+- No two sentences may disagree about a size, a place or a pose."""
 # The storyboard writer's one request: the whole scene, every picture in it and the sound (scene_plan reads the answer). Each rule is there
 # because a picture or a render went wrong without it. SECONDS and START are filled in by storyboard_write.
 STORYBOARD_PLAN = """You plan a SECONDS-second video that one video model renders in a single pass. START Reply with JSON only:
-{"style": "one or two sentences: the picture's art style, line work, palette and grain",
+{"style": "two or three sentences that give any other picture, also a landscape with nobody in it, exactly this picture's style: the medium and the studio or artist; how sharp and heavy the lines are; how dark and hard-edged the shadows; the contrast; how rough or worn stone, cloth and metal look; the colours and how muted or bright; where the light comes from; lens, blur and grain",
  "cast": [{"name": "short name used everywhere, like 'the keeper'", "look": "age, face, hair, build and clothes exactly as in the picture; nothing they hold", "voice": "their voice in a few words", "box": [left, top, right, bottom] as fractions of the picture, tight around the whole person}],
  "shots": [{"seconds": whole number, "who": ["names in this shot"], "camera": "the framing in 2 to 5 words", "summary": "what happens, in one sentence", "place": "the place at the instant this shot opens: what closes the background, the weather, where the light comes from then and its colour; a light that comes on later belongs in the action", "framing": "the camera setup the shot opens on and where everyone is in the frame", "action": "what happens, in order, with the camera's moves", "opening": "the frozen first instant as a still picture: the shot size, the camera's height (from the ground, low, eye level, high above) and side (front, three-quarter, side, behind), what is large in the foreground, each person's pose, what each hand holds or touches, where they look", "shown": {"the name of each person visible in \\"opening\\", nobody who comes in later": "who they are first, with their age ('an elderly woman with a lined face'), then the words of their look that this framing shows, always with the collar and its colour; a close-up of a face shows no trousers or boots"}}],
  "ending": {"who": ["names"], "camera": "as above", "place": "as above, at the last instant", "picture": "the frozen last instant as a still picture", "shown": {"name": "as above"}},
@@ -5299,13 +5305,13 @@ Rules:
 - The first shot starts exactly as the picture stands. Never ask for something the picture already shows, and say first how people get from that pose into the action.
 - Name each camera move with its amplitude (small, large) and speed (slow, medium, fast). Actions run on from each other: nobody holds a pose and waits.
 - Write a spoken line as: NAME, in VOICE, says: <d>[English] the words</d>, with the language it is in.
-- With an original prompt, word "style" and every "look" as it does, but where it and the picture differ (a colour, a garment) the picture is right.
+- With an original prompt, "style" keeps every word it has about the style, the light and the lens, and adds what the picture shows of the rest. A dark, gritty picture needs words as dark ("gritty", "heavy black shadows", "high contrast"): with only "soft", "painterly" or "hand-painted", a landscape comes out gentle and pretty, so leave those out of a gritty style. Word every "look" as it does too, but where it and the picture differ (a colour, a garment) the picture is right.
 - Everywhere but in "look", call people only by their cast names and never describe their looks. Everybody who is seen at any moment is in "cast" with a name and a look, also who is only there at the end or behind somebody else, and is in the "who" of that shot. "opening" and "ending" are still pictures: no movement, sound or speech in them. They say only what is there, never what is missing or not yet: for a lamp still out, "a black, dark lamp room". Say light by where it comes from ("lit warm from behind"), never as a glow on a cheek or a hand. Name the shot size first and keep to it: a close-up is the face filling the picture, with nothing below the shoulders and nothing in the hands.
 - Somebody of whom only a part is in the picture (a boot, a hand) is not in its "shown": say that part in "opening", with its clothes and their colour.
 - With more than one in "opening" or "ending", name them from left to right, each with their side of the frame.
 - Somebody seen from behind: say in "opening" that the camera is behind them, that their back is to us and that their face is out of sight, and "shown" holds the back of the head and of the clothes, no face, eyes or glasses.
 - A thing the story turns on (a flower, a sword, a letter) has one look: give its kind, size and colour in the same words every time it is in an "opening" or the "ending", and say where it is or in which hand.
-- Give each place two or three things of its own that never move, each with its material and colour, and say them in the same words in every "place" there, as far as the shot sees them. Keep its light the same too, unless the idea goes somewhere else; then carry over the weather, the time of day and the palette."""
+- Give each place two or three things of its own that never move, each with its material and colour, and say them in the same words in every "place" there, as far as the shot sees them. Keep its light the same too, unless the idea goes somewhere else; then carry over the weather, the time of day and the palette.""" + STORYBOARD_PAINTER
 STORYBOARD_SEEN = "You are shown the picture the video starts on, and the user's idea."
 STORYBOARD_UNSEEN = ("The video starts on the user's picture, which you can't see: go by the original prompt and the idea, and leave out \"box\".")
 STORYBOARD_NO_PICTURE = ("There is no picture yet: everybody is painted first, each alone, from their \"look\", so it says all of them, from hair to shoes, with its "
@@ -5315,15 +5321,15 @@ STORYBOARD_NO_PICTURE = ("There is no picture yet: everybody is painted first, e
 STORYBOARD_CHECK = """You check a painted picture before a video model brings it to life. You get a picture of each person in it that says how they look, then PAINTED and what it must show. Reply with JSON only:
 {"seen": "what PAINTED shows, in two sentences: how close the camera is, who is there, each person's pose, what each hand holds, the light",
  "faults": [{"what": "one fault", "serious": true or false}],
- "fix": "when a fault is serious: one or two sentences to add to its description so it is painted right; say what must be there, never what must not"}
+ "fix": "when a fault is serious: everything after 'PAINTED must show:' again, whole, for the next try: reword what led to the fault, take out what disagrees with it, and copy all the rest word for word; say what must be there, never what must not"}
 Serious: a person too many or missing; somebody with another face, age, hair or clothes than in their own picture, or wearing what belongs to somebody else; a thing the shot is about that is missing, in the wrong hand or held by nobody; a third arm, a missing hand, a body or a blade bent or passing through something it shouldn't; a distance or side of the camera that is clearly another one (a whole body where a close-up is asked for, a face where the back is asked for); the thing the shot is about in another colour or of another kind; a lamp or fire that is lit but must be out, or the other way round; letters, a border or several panels in the picture.
-Not serious: a slightly different pose, angle, background or weather, a detail of cloth, anything you aren't sure of. A good picture has no faults: say so with an empty list."""
+Not serious: a slightly different pose, angle, background or weather, a detail of cloth, anything you aren't sure of. A good picture has no faults: say so with an empty list.""" + STORYBOARD_PAINTER
 STORYBOARD_CHANGE = ("You change one part of a planned video as the user asks. You get the people in it, the part as JSON and the change. Reply with "
                      "that JSON only, the same keys, changed as asked and otherwise in the same words. \"opening\" and \"picture\" are frozen still "
                      "pictures: the shot size first, then each person's pose, what each hand holds and where they look, with no movement, sound or "
                      "speech, and only what is there, never what is missing. \"action\" is what happens from there, with the camera's moves, and "
                      "\"camera\" the framing in 2 to 5 words. \"shown\" holds the words of each person's look that the new framing shows. Call people "
-                     "only by their names.")
+                     "only by their names.") + STORYBOARD_PAINTER
 LORA_TAG = re.compile(r"\s*<lora:[^<>]*>", re.I)
 
 
@@ -5439,8 +5445,8 @@ def storyboard_write(config: dict[str, Any], role: str, request: dict[str, Any])
 
 def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any]) -> dict[str, Any]:
     """Each painted picture of a storyboard ("check": its plan, "cast": everybody's own picture by number, "first": shot 1's for who has
-    none, "pictures": an index and a data URL each) read by the writer's model against what it must show: its serious faults and the
-    words that should mend them. "blind": why nothing was looked at."""
+    none, "pictures": an index and a data URL each) read by the writer's model against what it must show: its serious faults and, as
+    "fix", the whole description reworded to mend them. "words": what it was painted from, when that isn't the plan's. "blind": why nothing was looked at."""
     asked = request["check"]
     plan, first, looks = asked["plan"], str(asked.get("first") or ""), asked.get("cast") or []
     if blind := vision_problem(config, role):
@@ -5454,11 +5460,16 @@ def storyboard_check(config: dict[str, Any], role: str, request: dict[str, Any])
         known = [show(f"How {plan['cast'][n - 1]['name'].upper()} looks", looks[n - 1]) for n in who if n <= len(looks) and looks[n - 1]]
         if who and not known and k and first:
             known = [show("How the people look", first)]
+        words = str(picture.get("words") or "") or scene_picture(plan, "", k)
+        must = LORA_TAG.sub("", words).strip()
         said = plan_json(ask(STORYBOARD_CHECK, [*(part for shown in known for part in shown), *show("PAINTED", picture["picture"]),
-                                                {"type": "text", "text": f"PAINTED must show: {scene_picture(plan, '', k)}"}]))
+                                                {"type": "text", "text": f"PAINTED must show: {must}"}]))
         faults = said.get("faults") if isinstance(said.get("faults"), list) else []
         faults = [str(f.get("what") or "").strip() for f in faults if isinstance(f, dict) and f.get("serious") is True]
-        checks.append({"index": k, "seen": str(said.get("seen") or ""), "faults": [f for f in faults if f], "fix": str(said.get("fix") or "").strip() if faults else ""})
+        fix = LORA_TAG.sub("", str(said.get("fix") or "")).strip() if faults else ""
+        if fix:  # a few words only, from a model that didn't give it back whole, follow the description
+            fix = (fix if len(fix) * 2 > len(must) else f"{must} {fix}") + "".join(LORA_TAG.findall(words))
+        checks.append({"index": k, "seen": str(said.get("seen") or ""), "faults": [f for f in faults if f], "fix": fix})
     return {"checks": checks}
 
 

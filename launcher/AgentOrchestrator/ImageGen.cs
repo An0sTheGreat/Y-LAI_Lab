@@ -599,10 +599,10 @@ internal static class ImageGen
                 prompt += $" <lora:{name}:{F(strength)}>";
         }
         var triggers = new List<string>();
-        void Trigger(string file) // an unknown name adds nothing; a trigger already typed is not doubled
+        void Trigger(string file) // an unknown name adds nothing; a trigger already typed is not doubled, one that is only in a tag's name isn't typed
         {
             if (LoraTriggers.FirstOrDefault(t => file.StartsWith(t.Prefix, StringComparison.OrdinalIgnoreCase)).Trigger is { } t &&
-                !prompt.Contains(t, StringComparison.OrdinalIgnoreCase) && !triggers.Contains(t))
+                !LoraTag.Replace(prompt, "").Contains(t, StringComparison.OrdinalIgnoreCase) && !triggers.Contains(t))
                 triggers.Add(t);
         }
         foreach (var (file, path) in recipe.Files.Zip(paths))
@@ -1000,6 +1000,8 @@ internal static class ImageGen
             kon[Array.IndexOf(kon, "--steps") + 1] == "8" && kon[Array.IndexOf(kon, "--cfg-scale") + 1] == "1" &&
             Run(kreaRecipe.Turbo(false)) is var kof && !kof.Contains(LoraFlag) && !kof.Any(a => a.Contains("<lora:")) && kof[Array.IndexOf(kof, "-p") + 1] == "p",
             "Krea 2: its NSFW LoRA with the trigger first, the same 8 steps and guidance without it");
+        Check(Args(kreaRecipe, new() { RecipeId = "krea-2-turbo", Prompt = "p <lora:Krea2_HMNSFW_AIO:0.8>", Steps = 8, Cfg = 1 }, Paths(kreaRecipe, "", [], root), "o.png") is var typed &&
+            typed[typed.IndexOf("-p") + 1] == "HMNSFW, p <lora:Krea2_HMNSFW_AIO:0.8>", "a trigger that is only in a typed tag's name is still added: " + typed[typed.IndexOf("-p") + 1]);
         Check(Recipes.Where(r => r.Plain is not null).Select(r => r.Id).SequenceEqual(["qwen-image-2.1-omni", "krea-2-turbo", "moss-image-sft"]) &&
             Recipes.All(r => r.Plain is null == !r.Files.Any(f => f.Flag == LoraFlag)), "the recipes with a LoRA have the switch, no others");
         // the LoRA strength: MOSS's v0.7 LoRA at the page's weight, in the invariant culture; kept in the picture's .json and the settings' per-recipe list
