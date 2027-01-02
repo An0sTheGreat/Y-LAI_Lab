@@ -3092,6 +3092,8 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(orchestrator.strip_fence("Here is the handoff:\n```markdown\n# Task\n```sh\nnpm test\n```\nDo X\n```\nGood luck."),
                          "# Task\n```sh\nnpm test\n```\nDo X")
         self.assertEqual(orchestrator.strip_fence("# Task\n```\nnpm test\n```"), "# Task\n```\nnpm test\n```")
+        plain = "Continue the migration in the repo:\n```\nnpm run migrate\n```\n## Steps\n1. Check the logs\n2. Report back"
+        self.assertEqual(orchestrator.strip_fence(plain), plain)  # a plain line then a bare code block is the handoff itself
 
     def test_start_chat_refuses_an_empty_long_or_second_prompt(self):
         handoff = {"target": "new_chat", "agent": "planner"}

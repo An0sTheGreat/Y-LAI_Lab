@@ -7829,14 +7829,15 @@ START_CHAT_TOOL = function_tool("start_chat", "Send the super-handoff prompt to 
 
 
 def strip_fence(text: str) -> str:
-    """`text` stripped, without an outer markdown code fence (```lang ... ```) around all of it. A ```markdown (or bare ```)
-    block after one wrapper line ("Here is the handoff:") gives its body, up to the last ``` line (so code blocks inside stay)."""
+    """`text` stripped, without an outer markdown code fence (```lang ... ```) around all of it. A ```markdown block after one
+    wrapper line ("Here is the handoff:") gives its body, up to the last ``` line (so code blocks inside stay); a bare ``` block
+    after a plain line is the handoff's own code, kept."""
     lines = str(text or "").strip().splitlines()
     if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
         return "\n".join(lines[1:-1]).strip()
     opens = next((i for i, line in enumerate(lines) if line.startswith("```")), None)
     lead = [line for line in lines[:opens] if line.strip()] if opens is not None else []
-    if len(lead) == 1 and not lead[0].lstrip().startswith("#") and lines[opens].strip().lower() in ("```", "```markdown", "```md"):
+    if len(lead) == 1 and not lead[0].lstrip().startswith("#") and lines[opens].strip().lower() in ("```markdown", "```md"):
         close = max((i for i in range(opens + 1, len(lines)) if lines[i].strip() == "```"), default=None)
         if close is not None:
             return "\n".join(lines[opens + 1:close]).strip()
