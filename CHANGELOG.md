@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The Storyboard has a "How it works" button: a short guide to its steps, and to what makes a good video, such as writing "Cut to" where you want a new shot. It opens by itself the first time you go there.
+
 ## b13c316 — 2027-01-01
 ### Desktop App
 - The Storyboard's Writer and the Video tab's Shot planner list Claude Opus 5.6 and Sonnet 5.6.

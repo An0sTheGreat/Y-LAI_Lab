@@ -93,6 +93,8 @@ public partial class MainWindow
     private static string BoardName(BoardShot s) => s.End ? "Ending" : $"Shot {s.Index + 1}";
     private bool BoardStale(BoardShot s) => !s.Own && !s.Dropped && s.Still.Length > 0 && s.Painted != BoardKey(s);
 
+    private DialogShell? _sbHelp;
+
     private void OpenStoryboard()
     {
         CloseRemoteApi();
@@ -110,6 +112,55 @@ public partial class MainWindow
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(StoryboardView, true);
+        if (!_settings.StoryboardHelpShown)
+        {
+            _settings.StoryboardHelpShown = true;
+            _settings.Save();
+            ShowStoryboardHelp();
+        }
+    }
+
+    // "How it works": the four steps, then what the page itself can't tell (the cuts above all). Modeless, so the page can be used beside it.
+    private void ShowStoryboardHelp()
+    {
+        if (_sbHelp is { } open)
+        {
+            if (!_dialogsQuiet)
+                open.Activate();
+            return;
+        }
+        var page = new StackPanel { Margin = new Thickness(0, 0, 16, 0) }; // clear of the scroll bar
+        void Part(string tag, string head, string text)
+        {
+            var words = BoardMuted(text);
+            (words.FontSize, words.Margin) = (13, new Thickness(0, 2, 0, 0));
+            page.Children.Add(new StackPanel { Tag = "help:" + tag, Margin = new Thickness(0, 0, 0, 12), Children = { new TextBlock { Text = head, FontWeight = FontWeights.SemiBold }, words } });
+        }
+        Part("idea", "1. Say what should happen", "Write your idea and pick a length. Start from your own picture if you have one.");
+        Part("write", "2. Write the shots", "The writer describes the picture each shot starts on, and the one the video ends on. Change any of it.");
+        Part("paint", "3. Paint the stills", "Every shot gets its picture. Repaint one you don't like, or drop your own on it.");
+        Part("send", "4. Send to Video Generation", "The video is set up there for you. Press Generate.");
+        page.Children.Add(BoardHead("Good to know"));
+        Part("cuts", "You decide the cuts", "When you describe a scene step by step, write \u201CCut to\u201D wherever you want a new shot. Without it you get one long shot, because zooms, whip-pans and "
+            + "follows stay inside a shot. When you only give a short idea, the writer picks the cuts.");
+        var example = BoardMuted("He raises his sword and a ball of lightning grows above it. Cut to a low angle in front of him: he throws it at the camera. Cut to the mountains: it hits and they explode.");
+        (example.FontSize, example.FontStyle, example.Margin) = (13, FontStyles.Italic, new Thickness(0));
+        var quote = new Border { Child = example, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 12) };
+        quote.SetResourceReference(Border.BackgroundProperty, "DialogInput");
+        quote.SetResourceReference(Border.CornerRadiusProperty, "SmallRadius");
+        page.Children.Add(quote);
+        Part("long", "Cut more in a busy scene", "Only the start of each shot and the end of the video have a picture. The video model makes up the rest. Allow about 2 seconds for each thing that "
+            + "happens; 20 seconds with several big moments works best as 3 or 4 shots.");
+        Part("one", "Change one shot", "Say what to change beside it and press Rewrite, or pick another camera. Then press Repaint. The other shots stay as they are.");
+        Part("people", "Use your own characters", "The people under step 2 are used in every shot. Drop a picture on one to make them look like it.");
+        Part("ending", "End where the last shot is", "The ending picture should show the same place as the last shot. When it shows somewhere else, the video jumps to it.");
+        var ok = new Button { Content = "Got it", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(16, 4, 16, 4), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), IsDefault = true };
+        DockPanel.SetDock(ok, Dock.Bottom);
+        var body = new DockPanel { Width = 580, Children = { ok, new ScrollViewer { Content = page, MaxHeight = Math.Max(300, Math.Min(680, ActualHeight - 240)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto } } };
+        var dialog = _sbHelp = new DialogShell(this, "How the Storyboard works", body) { ShowActivated = !_dialogsQuiet };
+        ok.Click += (_, _) => dialog.Close();
+        dialog.Closed += (_, _) => _sbHelp = null;
+        dialog.Show();
     }
 
     private void EnsureBoard()
@@ -207,8 +258,10 @@ public partial class MainWindow
         sendHint.VerticalAlignment = VerticalAlignment.Center;
         _sbWho = BoardHead("2 · What the writer wrote");
         var title = new TextBlock { Text = "Storyboard", FontSize = 22, FontFamily = (FontFamily)FindResource("DisplayFont"), FontWeight = FontWeights.SemiBold };
+        var help = BoardButton("How it works", "StoryboardHelp", ShowStoryboardHelp);
+        DockPanel.SetDock(help, Dock.Right);
         var left = BoardRows(
-            (GridLength.Auto, title),
+            (GridLength.Auto, new DockPanel { Children = { help, title } }),
             (GridLength.Auto, BoardMuted("Say what you want. A chat model writes it out shot by shot, with a camera for each.")),
             (GridLength.Auto, BoardHead("1 · Your idea")),
             (new GridLength(2, GridUnitType.Star), BoardCard(ideaRows)),
@@ -1455,6 +1508,7 @@ public partial class MainWindow
         Directory.CreateDirectory(folder);
         _sbFile = Path.Combine(folder, "board.json"); // never the user's board
         (Width, Height) = (1920, 1080);
+        _settings.StoryboardHelpShown = true; // memory only: no guide over the pictures
         OpenStoryboard();
         var report = "";
         async Task Shoot(string name, FrameworkElement? view = null)
