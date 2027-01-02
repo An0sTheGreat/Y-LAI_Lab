@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## b13c316 — 2027-01-01
 ### Desktop App
 - The Storyboard's Writer and the Video tab's Shot planner list Claude Opus 5.6 and Sonnet 5.6.
 
