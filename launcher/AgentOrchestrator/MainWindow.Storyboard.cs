@@ -475,6 +475,14 @@ public partial class MainWindow
     }
 
     // Four cards a page, the arrows above them once there are more.
+    // What the pager says of a page of four cards; the ending is the last card, not a shot (pageOf in storyboard.js says the same).
+    private static string BoardRange(int cards, int page, bool ending)
+    {
+        var (shots, from) = (ending ? cards - 1 : cards, page * 4 + 1);
+        var to = Math.Min(shots, from + 3);
+        return from > shots ? "Ending" : (from == to ? $"Shot {from}" : $"Shots {from}-{to}") + $" of {shots}" + (ending && cards <= from + 3 ? " and the ending" : "");
+    }
+
     private void ShowBoardPage()
     {
         var pages = Math.Max(1, (_board.Count + 3) / 4);
@@ -486,7 +494,7 @@ public partial class MainWindow
             Grid.SetRow(s.Card, s.Index % 4);
         }
         _sbPager.Visibility = pages > 1 ? Visibility.Visible : Visibility.Collapsed;
-        _sbRange.Text = $"Shots {_sbPage * 4 + 1}-{Math.Min(_board.Count, _sbPage * 4 + 4)} of {_board.Count}";
+        _sbRange.Text = BoardRange(_board.Count, _sbPage, _board.Any(s => s.End));
         (_sbPrev.IsEnabled, _sbNext.IsEnabled) = (_sbPage > 0, _sbPage < pages - 1);
         _sbShots.Visibility = _sbBlank ? Visibility.Collapsed : Visibility.Visible;
         _sbEmpty.Text = _sbBlank ? $"{BoardWriterName} is writing the shots…" : "Your shots appear here.";

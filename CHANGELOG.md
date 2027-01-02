@@ -6,6 +6,13 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The Storyboard counts only its shots: four shots and their ending picture say "of 4", not "of 5".
+
+### Web App
+- The Storyboard counts only its shots: four shots and their ending picture say "of 4", not "of 5".
+
 ## fc541d9 — 2027-01-01
 ### Desktop App
 - The Storyboard keeps its shots on the page while their pictures are checked. Before, turning the page then hid them.

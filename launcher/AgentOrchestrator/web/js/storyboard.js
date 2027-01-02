@@ -11,11 +11,13 @@ export const LENGTHS = [30, 25, 20, 15, 10];
 
 export const ratio = aspect => { const [w, h] = String(aspect || '16:9').split(':').map(Number); return w > 0 && h > 0 ? w / h : 16 / 9; };
 
-// The page of cards: four a page (per: Infinity shows them all); at kept inside the pages.
-export function pageOf(count, at, per = 4) {
+// The page of cards: four a page (per: Infinity shows them all); at kept inside the pages. ending: the last card is the ending, not a shot.
+export function pageOf(count, at, per = 4, ending = false) {
   if (!Number.isFinite(per) || count <= per) return { at: 0, pages: count ? 1 : 0, from: 0, to: count, label: '' };
   const pages = Math.ceil(count / per), page = Math.max(0, Math.min(at, pages - 1)), from = page * per, to = Math.min(count, from + per);
-  return { at: page, pages, from, to, label: `Shots ${from + 1}-${to} of ${count}` };
+  const shots = ending ? count - 1 : count, last = Math.min(shots, to);
+  const label = from >= shots ? 'Ending' : `${from + 1 === last ? `Shot ${last}` : `Shots ${from + 1}-${last}`} of ${shots}${to > shots ? ' and the ending' : ''}`;
+  return { at: page, pages, from, to, label };
 }
 
 // When a shot's still happens, as the PC's "Picture at" list: its start, then every half second to a second before its end.
@@ -125,7 +127,7 @@ if (typeof document !== 'undefined') {
     view.style.setProperty('--sbar', ratio(b.aspect));
     if (cards.length !== shots.length || cards.some((c, i) => c.index !== shots[i].index)) // a new board: new cards
       cards = shots.map(card);
-    const p = pageOf(shots.length, pageAt, wide ? 4 : Infinity);
+    const p = pageOf(shots.length, pageAt, wide ? 4 : Infinity, !!shots.at(-1)?.end);
     pageAt = p.at;
     $('#sbpager').hidden = p.pages < 2;
     $('#sbrange').textContent = p.label;

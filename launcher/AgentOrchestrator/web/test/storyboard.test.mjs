@@ -20,6 +20,10 @@ test('four cards a page, arrows only with more than four; a phone shows them all
   assert.equal(pageOf(9, -1).label, 'Shots 1-4 of 9');
   assert.deepEqual(pageOf(6, 1, Infinity), { at: 0, pages: 1, from: 0, to: 6, label: '' });
   assert.equal(pageOf(0, 0).pages, 0);
+  // the ending is a card, not a shot
+  assert.deepEqual([0, 1].map(at => pageOf(5, at, 4, true).label), ['Shots 1-4 of 4', 'Ending']);
+  assert.deepEqual([0, 1].map(at => pageOf(7, at, 4, true).label), ['Shots 1-4 of 6', 'Shots 5-6 of 6 and the ending']);
+  assert.equal(pageOf(6, 1, 4, true).label, 'Shot 5 of 5 and the ending');
 });
 
 test('the status line while the queue runs', () => {

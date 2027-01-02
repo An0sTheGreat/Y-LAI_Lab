@@ -107,6 +107,12 @@ public partial class MainWindow
             if (shot.Picture != "the orb" || BoardStale(shot))
                 return Fail($"cancelled: \"{shot.Picture}\", stale {BoardStale(shot)}");
 
+            // the ending is a card, not a shot: four shots and their ending are "of 4"
+            string Range(int cards, int page) => BoardRange(cards, page, true);
+            if ($"{Range(5, 0)};{Range(5, 1)};{Range(6, 1)};{Range(7, 1)};{BoardRange(6, 1, false)}" is var ranges &&
+                ranges != "Shots 1-4 of 4;Ending;Shot 5 of 5 and the ending;Shots 5-6 of 6 and the ending;Shots 5-6 of 6")
+                return Fail("the pager: " + ranges);
+
             // a board whose start picture was deleted still opens: an error here left the page without its autosave
             using var gone = System.Text.Json.JsonDocument.Parse("""{"look":"ink","cast":[{"name":"the keeper"}],"plan":{"cast":[{"name":"the keeper","box":[0,0,1,1]}]},"shots":[{"seconds":5},{"seconds":5,"picture":"one"}]}""");
             try { ShowBoard(gone.RootElement, Path.Combine(folder, "deleted.png")); }
